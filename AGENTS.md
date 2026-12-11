@@ -131,3 +131,13 @@ Copy the full block from any existing file (e.g., `include/quickfix/Session.h`).
 - No new compiler warnings introduced (especially C4267/size_t narrowing on MSVC).
 - Documentation updated for any user-facing change.
 - No breaking API changes without discussion.
+
+## Infinite RFQ Hard Rules
+
+Specification pin and native package checks live in `cmake/VerifyInfiniteAdapterPackage.cmake` and `SECURITY_ARCHITECTURE.md`. Run `python3 tools/check_agent_docs.py` after instruction edits.
+
+- Keep all production code in C++17 inside `namespace FIX`, using RAII and explicit `EXCEPT` error handling without silently swallowing exceptions.
+- Never change the specification pin in `cmake/VerifyInfiniteAdapterPackage.cmake`, the C ABI (`include/quickfix/InfiniteFrameAdapter.h` / `src/C++/InfiniteFrameAdapter.cpp`), or linked dependency inventories (`tools/complete_sbom.py`) without explicit scope and updated verification evidence.
+- Never weaken, delete, skip, or rewrite a test merely to obtain a pass.
+- Never inspect, reproduce, store, print, log, or commit secret contents (variable names and example config only).
+- Never push, merge, rebase, or alter remotes without explicit authorization bound to exact resource, operation, effect, task, and time scope.
