@@ -10,6 +10,7 @@ import sys
 
 AGENT_INSTRUCTIONS_MAX_BYTES = 32_768
 STICKY_RULES_MAX_BYTES = 4_096
+ALLOWED_ENV_TEMPLATES = frozenset({".env.example", ".env.sample", ".env.template"})
 
 
 def extract_markdown_bullets(text: str) -> set[str]:
@@ -71,14 +72,28 @@ def check_repo(root: Path) -> list[str]:
     if (root / ".git").exists():
         try:
             proc = subprocess.run(
-                ["git", "-C", str(root), "ls-files", "--", ".env", ".env.*"],
+                [
+                    "git",
+                    "-C",
+                    str(root),
+                    "ls-files",
+                    "--",
+                    ".env",
+                    ".env.*",
+                    "**/.env",
+                    "**/.env.*",
+                ],
                 capture_output=True,
                 text=True,
                 check=True,
             )
-            tracked_env = proc.stdout.strip()
+            tracked_env = [
+                p
+                for p in proc.stdout.splitlines()
+                if p and Path(p).name not in ALLOWED_ENV_TEMPLATES
+            ]
             if tracked_env:
-                errors.append(f"tracked .env file(s): {tracked_env}")
+                errors.append("tracked .env file(s): " + ", ".join(tracked_env))
         except (OSError, subprocess.CalledProcessError) as exc:
             if os.environ.get("INFINITE_RFQ_HYGIENE_ALLOW_UNREACHABLE_GITDIR") == "1":
                 print(
