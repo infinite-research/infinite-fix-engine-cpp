@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce AGENTS.md size cap, .omp/RULES.md parity, and no tracked .env files."""
+"""Enforce AGENTS.md size cap, .omp/RULES.md parity and hard-rule coverage, and no tracked .env files."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import sys
 AGENT_INSTRUCTIONS_MAX_BYTES = 32_768
 STICKY_RULES_MAX_BYTES = 4_096
 ALLOWED_ENV_TEMPLATES = frozenset({".env.example", ".env.sample", ".env.template"})
+HARD_RULES_HEADING = "## Infinite RFQ Hard Rules"
 
 
 def extract_markdown_bullets(text: str) -> set[str]:
@@ -32,12 +33,27 @@ def extract_markdown_bullets(text: str) -> set[str]:
     return bullets
 
 
+def extract_section_bullets(text: str, heading: str) -> set[str] | None:
+    """Bullets between `heading` and the next `#`/`##` heading; None if the heading is absent."""
+    lines = text.splitlines()
+    starts = [i for i, line in enumerate(lines) if line.strip() == heading]
+    if not starts:
+        return None
+    body: list[str] = []
+    for line in lines[starts[0] + 1 :]:
+        if line.startswith(("# ", "## ")):
+            break
+        body.append(line)
+    return extract_markdown_bullets("\n".join(body))
+
+
 def check_repo(root: Path) -> list[str]:
     errors: list[str] = []
     agents_path = root / "AGENTS.md"
     rules_path = root / ".omp" / "RULES.md"
 
     agents_text: str | None = None
+    hard_rules: set[str] = set()
     if not agents_path.is_file() or agents_path.is_symlink():
         errors.append("AGENTS.md must exist as a regular file")
     else:
@@ -48,6 +64,9 @@ def check_repo(root: Path) -> list[str]:
                 f"(limit {AGENT_INSTRUCTIONS_MAX_BYTES} bytes)"
             )
         agents_text = raw_agents.decode("utf-8")
+        hard_rules = extract_section_bullets(agents_text, HARD_RULES_HEADING) or set()
+        if not hard_rules:
+            errors.append(f"AGENTS.md must have `- ` rule bullets under `{HARD_RULES_HEADING}`")
 
     if not rules_path.is_file() or rules_path.is_symlink():
         errors.append(".omp/RULES.md must exist as a regular file")
@@ -68,6 +87,8 @@ def check_repo(root: Path) -> list[str]:
                     errors.append(
                         f".omp/RULES.md bullet missing verbatim from AGENTS.md: {bullet[:80]}"
                     )
+            for bullet in sorted(hard_rules - rules_bullets):
+                errors.append(f".omp/RULES.md is missing hard rule from AGENTS.md: {bullet[:80]}")
 
     if (root / ".git").exists():
         try:

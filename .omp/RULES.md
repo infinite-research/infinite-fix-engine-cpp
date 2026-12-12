@@ -1,6 +1,6 @@
 # Infinite FIX Engine (C++) Hard Rules (Sticky)
 
-Specification pin and native package checks live in `cmake/VerifyInfiniteAdapterPackage.cmake`; security architecture is documented in `SECURITY_ARCHITECTURE.md`. Formatting is enforced by `.clang-format` in CI; every new `.cpp`/`.h` file requires the standard copyright header.
+Specification pin and native package checks live in `cmake/VerifyInfiniteAdapterPackage.cmake`; security architecture is documented in `SECURITY_ARCHITECTURE.md`. Formatting is enforced by `.clang-format` in CI; every new `.cpp`/`.h` file requires the standard copyright header. Run `python3 tools/check_agent_docs.py` after instruction edits.
 
 - `clang-format` passes (CI enforces this automatically).
 - All three test suites pass on the target platform(s).
