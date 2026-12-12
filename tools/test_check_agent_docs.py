@@ -91,17 +91,18 @@ class AgentDocsHygieneTests(unittest.TestCase):
         hard_rules = checker.extract_section_bullets(
             agents.splitlines(), checker.HARD_RULES_HEADING, "AGENTS.md", []
         )
-        self.assertEqual(checker.MIN_HARD_RULES, len(set(hard_rules or ())))
+        self.assertGreaterEqual(len(set(hard_rules or ())), 5)
         sticky = checker.extract_markdown_bullets(rules.splitlines())
         for rule in sorted(hard_rules or ()):
             kept = "".join(f"- {bullet}\n" for bullet in sorted(set(sticky) - {rule}))
             self.assert_docs(agents, kept, f"missing hard rule from AGENTS.md: {rule}")
-            # Moving the rule out of the section, then out of the sticky file, still fails.
-            self.assertIn(f"- {rule}\n", agents)
-            moved = agents.replace(f"- {rule}\n", "").replace(
-                f"\n{checker.HARD_RULES_HEADING}", f"- {rule}\n\n{checker.HARD_RULES_HEADING}"
-            )
-            self.assert_docs(moved, kept, f"at least {checker.MIN_HARD_RULES} distinct")
+        # Exercise the five-to-four floor without depending on real rule wrapping.
+        moved_rule = "- Hard rule two,\n  wrapped.\n"
+        moved = AGENTS_FIXTURE.replace(moved_rule, "").replace("## Later\n", "## Later\n" + moved_rule)
+        self.assert_docs(moved, RULES_FIXTURE.replace(moved_rule, ""), "at least 5 distinct")
+        sixth = "- A sixth rule,\n  continued.\n"
+        self.assert_docs(AGENTS_FIXTURE.replace(HARD_RULES, HARD_RULES + sixth),
+                         RULES_FIXTURE + "- A sixth rule, continued.\n", None)
 
     def test_hard_rule_section_boundaries(self) -> None:
         self.root = self.make_repo()
@@ -150,6 +151,8 @@ class AgentDocsHygieneTests(unittest.TestCase):
             ("-\tHard rule six.\n", unsupported),
             ("  - Nested rule.\n", unsupported),
             ("-\n", unsupported),
+            ("- - -\n", unsupported),
+            ("### Notes\n", "heading inside rule list"),
             ("lazy continuation.\n", ambiguous),
             ("\n  Second paragraph.\n", ambiguous),
             ("\nTrailing prose.\n", ambiguous),

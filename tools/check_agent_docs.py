@@ -72,10 +72,12 @@ def extract_markdown_bullets(
     attached = False
     for number, line in enumerate(lines, first_line):
         text = line.strip()
-        if line.startswith("- ") and text != "-":
+        if line.startswith("- ") and text != "-" and not re.fullmatch(r"(?:-[ \t]*){3,}", line):
             bullets.append([text[2:]])
             attached = True
         elif not text or heading(line):
+            if text and bullets and errors is not None:
+                errors.append(f"{label}:{number}: heading inside rule list")
             attached = False
         elif LIST_ITEM.match(line):
             attached = False
