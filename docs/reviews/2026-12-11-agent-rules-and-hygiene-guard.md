@@ -16,22 +16,32 @@
   1. Appends a compact `## Infinite RFQ Hard Rules` section (five rules) to `AGENTS.md` (`4,355 B` → **`5,377 B`**, `143 L`) without touching upstream QuickFIX sections.
   2. Adds sticky `.omp/RULES.md` (**`1,401 B`**, `13 L`): all five hard rules plus four `## CI / PR Checklist` bullets, each copied whole from `AGENTS.md`, and a preamble pointing to the checker.
   3. Adds `tools/check_agent_docs.py` + `tools/test_check_agent_docs.py` (Python stdlib, matching `tools/complete_sbom.py` conventions). The checker enforces:
-     - `AGENTS.md <= 32,768 B` and `.omp/RULES.md <= 4,096 B`, both regular files;
-     - every `.omp/RULES.md` bullet equals a whole `AGENTS.md` bullet after whitespace normalization (extra checklist bullets are allowed);
-     - `AGENTS.md` has a `## Infinite RFQ Hard Rules` section with bullets, and every one of them appears in `.omp/RULES.md`;
-     - no file named `.env` or `.env.<suffix>` is tracked at the root or in any subdirectory, except `.env.example`, `.env.sample` and `.env.template`.
-  4. Wires the check into `.github/workflows/format.yml` so every PR runs it.
-- Scope of the `.env` check: it runs `git ls-files` and only sees files in the Git index. It does not inspect untracked or ignored working-tree files, file contents, or history. It runs only when `.git` exists at the checked root, so it requires a Git checkout; if `.git` exists but Git cannot read it, the check fails unless `INFINITE_RFQ_HYGIENE_ALLOW_UNREACHABLE_GITDIR=1` is set, in which case it is skipped with a warning.
+     - `AGENTS.md <= 32,768 B` and `.omp/RULES.md <= 4,096 B`, both regular UTF-8 files; it reads at most one byte past each limit, and oversized or invalid UTF-8 content is reported as a check error;
+     - rule bullets are `- ` items at column 0, continued only by indented lines that directly follow them. In `.omp/RULES.md` and the hard-rule section, any other list syntax (`*`, `+`, numbered, indented or nested items) and any unindented or detached text after the first bullet is rejected, so no rule text is silently dropped;
+     - every `.omp/RULES.md` bullet equals a whole `AGENTS.md` bullet after whitespace normalization (copying any or all `## CI / PR Checklist` bullets is optional);
+     - `AGENTS.md` has exactly one `Infinite RFQ Hard Rules` heading, at level 2 with up to three leading spaces, holding at least five distinct bullets; the next level-1 or level-2 heading (also with up to three leading spaces) ends it. Every one of these bullets appears in `.omp/RULES.md`. The five-rule minimum keeps a rule mandatory even if it is moved to another section and removed from the sticky file;
+     - no file whose basename is `.env` or `.env.<suffix>` is tracked at the root or in any subdirectory, except `.env.example`, `.env.sample` and `.env.template`. The owner chose this dotted form over the legacy prefix match, so names such as `.environment`, `.envrc` and files inside a `.env.d/` directory are not flagged.
+  4. Adds the check as a step in the `.github/workflows/format.yml` Formatting Check job, after the clang-format step. It runs only when formatting first succeeds. The job executes the PR's own candidate checker and tests, so a passing run is not an independent attestation.
+- Scope of the `.env` check: it runs `git ls-files -z` with an explicit `--git-dir`/`--work-tree` for the checked root, without pathspecs, filters basenames in Python, and prints paths as Python string literals. It removes inherited Git repository, index, object, config-injection and pathspec overrides (`git rev-parse --local-env-vars` plus the `GIT_*_PATHSPECS` switches) from the Git environment. It only sees files in the Git index and does not inspect untracked or ignored working-tree files, file contents, or history. If `.git` is absent at the checked root or Git cannot read it, the check fails; it never falls back to an enclosing repository. Setting `INFINITE_RFQ_HYGIENE_ALLOW_UNREACHABLE_GITDIR=1` skips it instead and prints a `SKIPPED:` line.
 
 ## Local Verification
 
 Run on 2026-12-12 against the working tree:
 
 - `python3 tools/check_agent_docs.py`: exit 0
-- `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -s tools -p 'test_check_agent_docs.py'`: 5/5 pass. Tests cover omission of each hard rule, truncated or wrapped bullets, missing, empty or repeated sections (including spacing variants), and force-added templates and root, nested and dotted `.env` files under a global excludes file that ignores `.env` and `.env.*`.
-- Four hypothetical role decisions for this repository matched their expected answers. That does not measure compliance on real C++ changes.
+- `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -s tools -p 'test_check_agent_docs.py'`: 7/7 pass. Every Git operation runs in a disposable repository with the stripped environment. Tests cover:
+  - omission of each repository hard rule, and moving one out of the section while removing it from the sticky file;
+  - optional checklist bullets;
+  - truncated or wrapped bullets, unsupported list syntax and ambiguous trailing text in both files;
+  - missing, empty, short, repeated or indented sections and boundaries;
+  - oversized, invalid UTF-8, missing and symlinked files;
+  - absent and unreadable `.git` with and without the opt-in;
+  - force-added templates and root, nested, non-ASCII (`café/`) and newline-containing `.env` paths under a global excludes file that ignores `.env` and `.env.*`;
+  - a synthetic outer repository whose index stays byte-identical while `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and `GIT_LITERAL_PATHSPECS` point at it.
 - `.github/workflows/format.yml` YAML parse (`yaml.safe_load`): passes
 - `tools/test_complete_sbom.py`, C++ build and ctest suites: not run locally (no `.cpp`/`.h`/CMake files touched). CMake and format CI results are not established here.
+
+An earlier revision of this record reported that four hypothetical role decisions for this repository matched their expected answers. They were not re-run for this revision, and they do not measure compliance on real C++ changes.
 
 ## Normative & Compatibility Impact
 

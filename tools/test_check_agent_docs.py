@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -12,7 +14,14 @@ from unittest import mock
 import check_agent_docs as checker
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-AGENTS_FIXTURE = """# AGENTS
+HARD_RULES = """- Hard rule one.
+- Hard rule two,
+  wrapped.
+- Hard rule three.
+- Hard rule four.
+- Hard rule five.
+"""
+AGENTS_FIXTURE = f"""# AGENTS
 
 ## CI / PR Checklist
 
@@ -23,15 +32,17 @@ AGENTS_FIXTURE = """# AGENTS
 
 Run the checker after instruction edits.
 
-- Hard rule one.
-- Hard rule two,
-  wrapped.
-
+{HARD_RULES}
 ## Later
 
 - Not a hard rule.
 """
-RULES_FIXTURE = "# Rules\n\n- Checklist one.\n- Hard rule one.\n- Hard rule two, wrapped.\n"
+RULES_FIXTURE = "# Rules\n\n- Checklist one.\n" + HARD_RULES
+SECTION_ERROR = "under `## Infinite RFQ Hard Rules`"
+
+
+def git(*args: str) -> None:
+    subprocess.run(["git", *args], env=checker.git_env(), capture_output=True, check=True)
 
 
 def write_docs(root: Path, agents: str = AGENTS_FIXTURE, rules: str = RULES_FIXTURE) -> None:
@@ -40,136 +51,225 @@ def write_docs(root: Path, agents: str = AGENTS_FIXTURE, rules: str = RULES_FIXT
     (root / ".omp/RULES.md").write_text(rules, encoding="utf-8")
 
 
-class AgentDocsHygieneTests(unittest.TestCase):
-    def test_repository_passes(self) -> None:
-        self.assertEqual([], checker.check_repo(REPO_ROOT))
+def track(root: Path, *paths: str) -> None:
+    for path in paths:
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text("KEY=placeholder\n", encoding="utf-8")
+    git("-C", str(root), "add", "-f", "--", *paths)
 
-    def test_requires_every_repository_hard_rule(self) -> None:
+
+class AgentDocsHygieneTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name).resolve()
+        isolated = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        patcher = mock.patch.dict(os.environ, isolated)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop(checker.ALLOW_SKIP_ENV, None)
+
+    def make_repo(self, agents: str = AGENTS_FIXTURE, rules: str = RULES_FIXTURE, name: str = "repo") -> Path:
+        root = self.base / name
+        git("init", "-q", str(root))
+        write_docs(root, agents, rules)
+        return root
+
+    def assert_docs(self, agents: str, rules: str, expected: str | None) -> None:
+        write_docs(self.root, agents, rules)
+        errors = checker.check_repo(self.root)
+        if expected is None:
+            self.assertEqual([], errors)
+        else:
+            self.assertTrue(any(expected in e for e in errors), (expected, errors))
+
+    def test_repository_hard_rules_are_mandatory(self) -> None:
         agents = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
         rules = (REPO_ROOT / ".omp/RULES.md").read_text(encoding="utf-8")
-        hard_rules = checker.extract_section_bullets(agents, checker.HARD_RULES_HEADING)
-        self.assertTrue(hard_rules)
-        sticky = checker.extract_markdown_bullets(rules)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            for rule in sorted(hard_rules or ()):
-                self.assertIn(rule, sticky)
-                kept = "".join(f"- {bullet}\n" for bullet in sorted(sticky - {rule}))
-                write_docs(root, agents, kept)
-                errors = checker.check_repo(root)
-                self.assertTrue(
-                    any("missing hard rule" in e and rule[:80] in e for e in errors), rule
-                )
+        self.root = self.make_repo(agents, rules)
+        self.assertEqual([], checker.check_repo(self.root))
+        hard_rules = checker.extract_section_bullets(
+            agents.splitlines(), checker.HARD_RULES_HEADING, "AGENTS.md", []
+        )
+        self.assertEqual(checker.MIN_HARD_RULES, len(set(hard_rules or ())))
+        sticky = checker.extract_markdown_bullets(rules.splitlines())
+        for rule in sorted(hard_rules or ()):
+            kept = "".join(f"- {bullet}\n" for bullet in sorted(set(sticky) - {rule}))
+            self.assert_docs(agents, kept, f"missing hard rule from AGENTS.md: {rule}")
+            # Moving the rule out of the section, then out of the sticky file, still fails.
+            self.assertIn(f"- {rule}\n", agents)
+            moved = agents.replace(f"- {rule}\n", "").replace(
+                f"\n{checker.HARD_RULES_HEADING}", f"- {rule}\n\n{checker.HARD_RULES_HEADING}"
+            )
+            self.assert_docs(moved, kept, f"at least {checker.MIN_HARD_RULES} distinct")
 
-    def test_hard_rules_are_whole_normalized_bullets_with_extra_checklist_allowed(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+    def test_hard_rule_section_boundaries(self) -> None:
+        self.root = self.make_repo()
+        heading = checker.HARD_RULES_HEADING
+        for agents in (
+            AGENTS_FIXTURE,
+            AGENTS_FIXTURE.replace("## Later", "   ## Later"),
+            AGENTS_FIXTURE.replace(heading, f"  {heading} ##"),
+        ):
+            self.assert_docs(agents, RULES_FIXTURE, None)
+        # Optional checklist extras: none, some or all of them.
+        for rules in (RULES_FIXTURE.replace("- Checklist one.\n", ""), RULES_FIXTURE + "- Checklist two.\n"):
+            self.assert_docs(AGENTS_FIXTURE, rules, None)
+        for agents in (
+            AGENTS_FIXTURE.replace(heading, "## Other Rules"),
+            AGENTS_FIXTURE.replace("- Hard rule two,", f"{heading}\n\n- Hard rule two,"),
+            AGENTS_FIXTURE.replace("- Hard rule two,", "##  Infinite RFQ Hard Rules  \n\n- Hard rule two,"),
+            AGENTS_FIXTURE.replace("## Later", f"   {heading}"),
+            AGENTS_FIXTURE.replace("## Later", "### Infinite RFQ Hard Rules"),
+            AGENTS_FIXTURE.replace(heading, "#" + heading),
+            AGENTS_FIXTURE.replace("- Hard rule five.\n", ""),
+            AGENTS_FIXTURE.replace("- Hard rule five.", "- Hard rule four."),
+            AGENTS_FIXTURE.replace(HARD_RULES, "No bullets.\n"),
+        ):
+            self.assert_docs(agents, RULES_FIXTURE, SECTION_ERROR)
+
+    def test_rule_bullets_are_whole_and_unambiguous(self) -> None:
+        self.root = self.make_repo()
+        self.assert_docs(
+            AGENTS_FIXTURE,
+            RULES_FIXTURE.replace("- Hard rule one.\n", ""),
+            "missing hard rule from AGENTS.md: Hard rule one.",
+        )
+        truncated = RULES_FIXTURE.replace("  wrapped.\n", "")
+        self.assert_docs(AGENTS_FIXTURE, truncated, "missing verbatim from AGENTS.md: Hard rule two,")
+        self.assert_docs(AGENTS_FIXTURE, truncated, "missing hard rule from AGENTS.md: Hard rule two, wrapped.")
+        self.assert_docs(AGENTS_FIXTURE, RULES_FIXTURE + "- Unmatched rule.\n", "missing verbatim")
+        unsupported = "unsupported list syntax"
+        ambiguous = "must directly continue a bullet"
+        for extra, expected in (
+            (" - Hard rule six.\n", unsupported),
+            ("* Hard rule six.\n", unsupported),
+            ("+ Hard rule six.\n", unsupported),
+            ("1. Hard rule six.\n", unsupported),
+            ("2) Hard rule six.\n", unsupported),
+            ("-\tHard rule six.\n", unsupported),
+            ("  - Nested rule.\n", unsupported),
+            ("-\n", unsupported),
+            ("lazy continuation.\n", ambiguous),
+            ("\n  Second paragraph.\n", ambiguous),
+            ("\nTrailing prose.\n", ambiguous),
+        ):
+            agents = AGENTS_FIXTURE.replace("- Hard rule five.\n", "- Hard rule five.\n" + extra)
+            self.assert_docs(agents, RULES_FIXTURE, expected)
+            self.assert_docs(AGENTS_FIXTURE, RULES_FIXTURE + extra, expected)
+        rules_lines = RULES_FIXTURE.count("\n")
+        self.assert_docs(AGENTS_FIXTURE, RULES_FIXTURE + "\nTrailing.\n", f".omp/RULES.md:{rules_lines + 2}: text after")
+        # The section preamble may not hide a rule in another list syntax either.
+        self.assert_docs(
+            AGENTS_FIXTURE.replace("Run the checker", "* Hidden rule.\n\nRun the checker"),
+            RULES_FIXTURE,
+            unsupported,
+        )
+
+    def test_reads_are_bounded_regular_utf8_files(self) -> None:
+        self.root = self.make_repo()
+        oversized = AGENTS_FIXTURE + "x" * checker.AGENT_INSTRUCTIONS_MAX_BYTES
+        self.assert_docs(oversized, RULES_FIXTURE, "AGENTS.md exceeds 32768 bytes")
+        oversized = RULES_FIXTURE + "x" * checker.STICKY_RULES_MAX_BYTES
+        self.assert_docs(AGENTS_FIXTURE, oversized, ".omp/RULES.md exceeds 4096 bytes")
+        # Size is checked before decoding.
+        write_docs(self.root)
+        (self.root / "AGENTS.md").write_bytes(b"\xff" * (checker.AGENT_INSTRUCTIONS_MAX_BYTES + 1))
+        self.assertEqual(["AGENTS.md exceeds 32768 bytes"], checker.check_repo(self.root))
+        for name in ("AGENTS.md", ".omp/RULES.md"):
+            write_docs(self.root)
+            (self.root / name).write_bytes(RULES_FIXTURE.encode() + b"\xff\n")
+            errors = checker.check_repo(self.root)
+            self.assertIn(f"{name} is not valid UTF-8 (byte {len(RULES_FIXTURE)})", errors)
+        write_docs(self.root)
+        (self.root / ".omp/RULES.md").unlink()
+        self.assertEqual([".omp/RULES.md must exist as a regular file"], checker.check_repo(self.root))
+        (self.root / ".omp/RULES.md").symlink_to(self.root / "AGENTS.md")
+        self.assertEqual([".omp/RULES.md must exist as a regular file"], checker.check_repo(self.root))
+
+    def test_git_guard_fails_closed_unless_skip_is_opted_in(self) -> None:
+        plain = self.base / "plain"
+        broken = self.base / "broken"
+        for root in (plain, broken):
+            root.mkdir()
             write_docs(root)
-            self.assertEqual([], checker.check_repo(root))
-
-            # Omitting a mandatory hard rule fails even though checklist bullets remain
-            write_docs(root, rules="# Rules\n\n- Checklist one.\n- Hard rule two, wrapped.\n")
+        (broken / ".git").write_text("gitdir: /nonexistent/worktree\n", encoding="utf-8")
+        for root in (plain, broken):
             errors = checker.check_repo(root)
+            self.assertEqual(1, len(errors), errors)
+            self.assertIn("cannot verify tracked .env files via git", errors[0])
+            stderr = io.StringIO()
+            with mock.patch.dict(os.environ, {checker.ALLOW_SKIP_ENV: "1"}), contextlib.redirect_stderr(stderr):
+                self.assertEqual([], checker.check_repo(root))
+            self.assertTrue(stderr.getvalue().startswith("SKIPPED: tracked-.env git check"))
+
+    def test_detects_tracked_env_basenames_despite_global_excludes(self) -> None:
+        excludes = self.base / "global-excludes"
+        excludes.write_text(".env\n.env.*\n", encoding="utf-8")
+        global_config = self.base / "global-gitconfig"
+        global_config.write_text(f"[core]\n\texcludesFile = {excludes}\n", encoding="utf-8")
+        os.environ["GIT_CONFIG_GLOBAL"] = str(global_config)
+        root = self.make_repo()
+
+        # The ambient global exclude is active: a plain add refuses the template
+        (root / ".env.example").write_text("KEY=example\n", encoding="utf-8")
+        with self.assertRaises(subprocess.CalledProcessError):
+            git("-C", str(root), "add", "--", ".env.example")
+
+        allowed = [
+            ".env.example",
+            ".env.sample",
+            ".env.template",
+            "sub/.env.example",
+            "café/.env.example",
+            ".environment",
+            ".envrc",
+            "config/.env.d/settings",
+            "x.env",
+        ]
+        track(root, *allowed)
+        self.assertEqual([], checker.check_repo(root))
+
+        secrets = [
+            ".env",
+            ".env.local",
+            "sub/.env",
+            "sub/deep/.env.production",
+            "café/.env",
+            "space dir/.env.example.bak",
+            "line\nbreak/.env",
+        ]
+        track(root, *secrets)
+        self.assertEqual(
+            ["tracked .env file(s): " + ", ".join(map(repr, sorted(secrets)))],
+            checker.check_repo(root),
+        )
+
+    def test_location_overrides_never_reach_an_outer_index(self) -> None:
+        outer = self.make_repo(name="outer")
+        track(outer, "tracked.txt")
+        outer_index = outer / ".git/index"
+        before = outer_index.read_bytes()
+        overrides = {
+            "GIT_DIR": str(outer / ".git"),
+            "GIT_WORK_TREE": str(outer),
+            "GIT_INDEX_FILE": str(outer_index),
+            "GIT_LITERAL_PATHSPECS": "1",
+        }
+        with mock.patch.dict(os.environ, overrides):
+            inner = self.make_repo(name="outer/inner")
+            track(inner, ".env", "sub/.env.local")
             self.assertEqual(
-                [".omp/RULES.md is missing hard rule from AGENTS.md: Hard rule one."], errors
+                ["tracked .env file(s): '.env', 'sub/.env.local'"], checker.check_repo(inner)
             )
-
-            # A truncated bullet is neither parity-compliant nor a hard rule
-            write_docs(root, rules="# Rules\n\n- Hard rule one.\n- Hard rule two,\n")
-            errors = checker.check_repo(root)
-            self.assertIn(".omp/RULES.md bullet missing verbatim from AGENTS.md: Hard rule two,", errors)
-            self.assertTrue(any("missing hard rule" in e and "wrapped." in e for e in errors))
-
-            # A duplicate heading must not hide later rules.
-            for agents in (
-                AGENTS_FIXTURE.replace(checker.HARD_RULES_HEADING, "## Other Rules"),
-                AGENTS_FIXTURE.replace("- Hard rule two,", "## Infinite RFQ Hard Rules\n\n- Hard rule two,"),
-                AGENTS_FIXTURE.replace("- Hard rule two,", "##  Infinite RFQ Hard Rules  \n\n- Hard rule two,"),
-                "# AGENTS\n\n- Checklist one.\n\n## Infinite RFQ Hard Rules\n\nNo bullets.\n",
-            ):
-                write_docs(root, agents, "# Rules\n\n- Checklist one.\n")
-                errors = checker.check_repo(root)
-                self.assertTrue(any("under `## Infinite RFQ Hard Rules`" in e for e in errors))
-
-    def test_enforces_size_parity_and_fail_closed_git_env_guard(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            write_docs(root)
-            self.assertEqual([], checker.check_repo(root))
-
-            # Bullet drift fails
-            (root / ".omp/RULES.md").write_text(
-                RULES_FIXTURE + "- Unmatched rule.\n", encoding="utf-8"
-            )
-            errors = checker.check_repo(root)
-            self.assertTrue(any("missing verbatim from AGENTS.md" in e for e in errors))
-
-            # Oversized AGENTS.md fails
-            write_docs(root, AGENTS_FIXTURE + "x" * checker.AGENT_INSTRUCTIONS_MAX_BYTES)
-            errors = checker.check_repo(root)
-            self.assertTrue(any("AGENTS.md is" in e for e in errors))
-
-            # Unreachable .git fails closed unless opt-in env is set
-            write_docs(root)
-            (root / ".git").write_text("gitdir: /nonexistent/worktree\n", encoding="utf-8")
-            with mock.patch.dict(os.environ, {}, clear=False):
-                os.environ.pop("INFINITE_RFQ_HYGIENE_ALLOW_UNREACHABLE_GITDIR", None)
-                errors = checker.check_repo(root)
-            self.assertTrue(any("cannot verify tracked .env" in e for e in errors))
-            with mock.patch.dict(
-                os.environ, {"INFINITE_RFQ_HYGIENE_ALLOW_UNREACHABLE_GITDIR": "1"}
-            ):
-                self.assertEqual([], checker.check_repo(root))
-
-            # Oversized .omp/RULES.md fails
-            (root / ".git").unlink()
-            (root / ".omp/RULES.md").write_text(
-                RULES_FIXTURE + "- " + ("x" * checker.STICKY_RULES_MAX_BYTES) + "\n",
-                encoding="utf-8",
-            )
-            errors = checker.check_repo(root)
-            self.assertTrue(any(".omp/RULES.md is" in e for e in errors))
-
-            # Missing .omp/RULES.md fails
-            (root / ".omp/RULES.md").unlink()
-            errors = checker.check_repo(root)
-            self.assertTrue(any(".omp/RULES.md must exist" in e for e in errors))
-
-    def test_detects_tracked_env_despite_global_excludes_while_allowing_templates(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            base = Path(directory).resolve()
-            excludes = base / "global-excludes"
-            excludes.write_text(".env\n.env.*\n", encoding="utf-8")
-            global_config = base / "global-gitconfig"
-            global_config.write_text(f"[core]\n\texcludesFile = {excludes}\n", encoding="utf-8")
-            root = base / "repo"
-            ambient = {"GIT_CONFIG_GLOBAL": str(global_config), "GIT_CONFIG_NOSYSTEM": "1"}
-            with mock.patch.dict(os.environ, ambient):
-                subprocess.run(["git", "init", "-q", str(root)], check=True)
-                write_docs(root)
-
-                def track(*paths: str) -> None:
-                    for path in paths:
-                        (root / path).parent.mkdir(parents=True, exist_ok=True)
-                        (root / path).write_text("KEY=placeholder\n", encoding="utf-8")
-                    subprocess.run(["git", "-C", str(root), "add", "-f", "--", *paths], check=True)
-
-                # The ambient global exclude is active: a plain add refuses the template
-                (root / ".env.example").write_text("KEY=example\n", encoding="utf-8")
-                refused = subprocess.run(
-                    ["git", "-C", str(root), "add", "--", ".env.example"], capture_output=True
-                )
-                self.assertNotEqual(0, refused.returncode)
-
-                templates = [".env.example", ".env.sample", ".env.template", "sub/.env.example"]
-                track(*templates)
-                self.assertEqual([], checker.check_repo(root))
-
-                secrets = [".env", ".env.local", "sub/.env", "sub/deep/.env.production"]
-                track(*secrets)
-                errors = checker.check_repo(root)
-            self.assertEqual(1, len(errors))
-            self.assertEqual(sorted(secrets), sorted(errors[0].split(": ", 1)[1].split(", ")))
+            # An unusable .git must not fall back to the enclosing repository.
+            empty = outer / "empty"
+            (empty / ".git").mkdir(parents=True)
+            write_docs(empty)
+            errors = checker.check_repo(empty)
+            self.assertEqual(1, len(errors), errors)
+            self.assertIn("cannot verify tracked .env files via git", errors[0])
+        self.assertEqual(before, outer_index.read_bytes())
 
 
 if __name__ == "__main__":
