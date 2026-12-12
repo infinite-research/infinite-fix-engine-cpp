@@ -84,6 +84,7 @@ class AgentDocsHygieneTests(unittest.TestCase):
             for agents in (
                 AGENTS_FIXTURE.replace(checker.HARD_RULES_HEADING, "## Other Rules"),
                 AGENTS_FIXTURE.replace("- Hard rule two,", "## Infinite RFQ Hard Rules\n\n- Hard rule two,"),
+                AGENTS_FIXTURE.replace("- Hard rule two,", "##  Infinite RFQ Hard Rules  \n\n- Hard rule two,"),
                 "# AGENTS\n\n- Checklist one.\n\n## Infinite RFQ Hard Rules\n\nNo bullets.\n",
             ):
                 write_docs(root, agents, "# Rules\n\n- Checklist one.\n")

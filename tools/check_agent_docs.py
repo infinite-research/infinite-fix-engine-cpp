@@ -36,7 +36,7 @@ def extract_markdown_bullets(text: str) -> set[str]:
 def extract_section_bullets(text: str, heading: str) -> set[str] | None:
     """Require a unique heading so a repeated section cannot hide later rules."""
     lines = text.splitlines()
-    starts = [i for i, line in enumerate(lines) if line.strip() == heading]
+    starts = [i for i, line in enumerate(lines) if " ".join(line.split()).rstrip("# ") == heading]
     if len(starts) != 1:
         return None
     body: list[str] = []
