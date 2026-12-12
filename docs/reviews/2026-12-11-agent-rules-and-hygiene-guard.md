@@ -5,7 +5,7 @@
 - **Base:** `origin/main` @ `c6a56592`
 - **Branch:** `chore/agent-rules-and-hygiene-guard`
 - **Sibling reference:** [Platform #444](https://github.com/infinite-research/infinite-rfq-platform/pull/444) (60 matched Astra trials, separate role and test-quality checks, and the earlier 18-run study).
-- **Risk tier:** **R2** (adds agent instruction guardrails and CI hygiene check; zero C++, CMake, ABI, FIX dictionary, or build-artifact changes)
+- **Risk tier:** **R2** (instruction checks, Linux test dispatch and the network benchmark fixture; no production engine, CMake, ABI or dictionary changes)
 - **Tracking:** `infinite-research/infinite-fix-engine-cpp#10`. No Linear ticket is attached; this record claims no waiver.
 
 ## What Changed & Why
@@ -40,11 +40,11 @@ Run on 2026-12-12 against the working tree:
   - force-added templates and root, nested, non-ASCII (`café/`) and newline-containing `.env` paths under a global excludes file that ignores `.env` and `.env.*`;
   - a synthetic outer repository whose index stays byte-identical while `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and `GIT_LITERAL_PATHSPECS` point at it.
 - `.github/workflows/format.yml` YAML parse (`yaml.safe_load`): passes
-- `tools/test_complete_sbom.py`, C++ build and ctest suites: not run locally (no `.cpp`/`.h`/CMake files touched). CMake and format CI results are not established here.
+- The original workflow checks did not build C++ locally. The [follow-up review](https://github.com/infinite-research/infinite-fix-engine-cpp/pull/10#pullrequestreview-6312833103) covers the benchmark that those jobs now run. Both `Socket` and `ThreadedSocket` use `127.0.0.1` for the listener and client in `src/pt.cpp`. Check both `[network]` cases in a Release build and confirm that neither listener uses a wildcard address. See the PR for results by commit.
 
 An earlier revision of this record reported that four hypothetical role decisions for this repository matched their expected answers. They were not re-run for this revision, and they do not measure compliance on real C++ changes.
 
 ## Normative & Compatibility Impact
 
-- Zero C++ source, header, CMake, ABI, specification-pin, or build-output changes (`PRESERVE`).
+- Only the `pt` test executable changes. Production socket defaults, the adapter, headers, ABI, dictionaries, CMake project and specification pin are unchanged (`PRESERVE`).
 - Rollback is a clean revert of this PR.

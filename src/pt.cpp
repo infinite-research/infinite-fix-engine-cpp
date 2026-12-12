@@ -230,8 +230,9 @@ static std::string makeSocketConfig(
     const std::string &clientCompID) {
   std::ostringstream stream;
   stream << "[DEFAULT]\n"
-         << "SocketConnectHost=localhost\n"
+         << "SocketConnectHost=127.0.0.1\n"
          << "SocketConnectPort=" << port << "\n"
+         << "SocketAcceptAddress=127.0.0.1\n"
          << "SocketAcceptPort=" << port << "\n"
          << "SocketReuseAddress=Y\n"
          << "StartTime=00:00:00\n"
