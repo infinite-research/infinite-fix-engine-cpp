@@ -34,10 +34,10 @@ def extract_markdown_bullets(text: str) -> set[str]:
 
 
 def extract_section_bullets(text: str, heading: str) -> set[str] | None:
-    """Bullets between `heading` and the next `#`/`##` heading; None if the heading is absent."""
+    """Require a unique heading so a repeated section cannot hide later rules."""
     lines = text.splitlines()
     starts = [i for i, line in enumerate(lines) if line.strip() == heading]
-    if not starts:
+    if len(starts) != 1:
         return None
     body: list[str] = []
     for line in lines[starts[0] + 1 :]:
@@ -66,7 +66,7 @@ def check_repo(root: Path) -> list[str]:
         agents_text = raw_agents.decode("utf-8")
         hard_rules = extract_section_bullets(agents_text, HARD_RULES_HEADING) or set()
         if not hard_rules:
-            errors.append(f"AGENTS.md must have `- ` rule bullets under `{HARD_RULES_HEADING}`")
+            errors.append(f"AGENTS.md must have `- ` rule bullets under `{HARD_RULES_HEADING}` exactly once")
 
     if not rules_path.is_file() or rules_path.is_symlink():
         errors.append(".omp/RULES.md must exist as a regular file")

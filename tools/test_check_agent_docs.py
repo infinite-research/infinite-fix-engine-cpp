@@ -49,12 +49,13 @@ class AgentDocsHygieneTests(unittest.TestCase):
         rules = (REPO_ROOT / ".omp/RULES.md").read_text(encoding="utf-8")
         hard_rules = checker.extract_section_bullets(agents, checker.HARD_RULES_HEADING)
         self.assertTrue(hard_rules)
+        sticky = checker.extract_markdown_bullets(rules)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             for rule in sorted(hard_rules or ()):
-                kept = [line for line in rules.splitlines() if line != "- " + rule]
-                self.assertEqual(len(rules.splitlines()) - 1, len(kept), rule)
-                write_docs(root, agents, "\n".join(kept) + "\n")
+                self.assertIn(rule, sticky)
+                kept = "".join(f"- {bullet}\n" for bullet in sorted(sticky - {rule}))
+                write_docs(root, agents, kept)
                 errors = checker.check_repo(root)
                 self.assertTrue(
                     any("missing hard rule" in e and rule[:80] in e for e in errors), rule
@@ -79,9 +80,10 @@ class AgentDocsHygieneTests(unittest.TestCase):
             self.assertIn(".omp/RULES.md bullet missing verbatim from AGENTS.md: Hard rule two,", errors)
             self.assertTrue(any("missing hard rule" in e and "wrapped." in e for e in errors))
 
-            # Missing or empty hard-rule section fails
+            # A duplicate heading must not hide later rules.
             for agents in (
                 AGENTS_FIXTURE.replace(checker.HARD_RULES_HEADING, "## Other Rules"),
+                AGENTS_FIXTURE.replace("- Hard rule two,", "## Infinite RFQ Hard Rules\n\n- Hard rule two,"),
                 "# AGENTS\n\n- Checklist one.\n\n## Infinite RFQ Hard Rules\n\nNo bullets.\n",
             ):
                 write_docs(root, agents, "# Rules\n\n- Checklist one.\n")
