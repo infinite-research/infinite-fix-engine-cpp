@@ -79,17 +79,28 @@ static FIX42::QuoteRequest makeQuoteRequest() {
 }
 
 TEST_CASE("TypeConversions", "[benchmark]") {
-  BENCHMARK("IntegerToString") { return FIX::IntConvertor::convert(1234); };
-
-  BENCHMARK("StringToInteger") {
-    std::string value("1234");
+  // Catch2 consumes the result, but the compiler can still fold a conversion of a literal.
+  BENCHMARK("IntegerToString") {
+    int value = 1234;
+    Catch::Benchmark::deoptimize_value(value);
     return FIX::IntConvertor::convert(value);
   };
 
-  BENCHMARK("DoubleToString") { return FIX::DoubleConvertor::convert(123.45); };
+  BENCHMARK("StringToInteger") {
+    std::string value("1234");
+    Catch::Benchmark::deoptimize_value(value);
+    return FIX::IntConvertor::convert(value);
+  };
+
+  BENCHMARK("DoubleToString") {
+    double value = 123.45;
+    Catch::Benchmark::deoptimize_value(value);
+    return FIX::DoubleConvertor::convert(value);
+  };
 
   BENCHMARK("StringToDouble") {
     std::string value("123.45");
+    Catch::Benchmark::deoptimize_value(value);
     return FIX::DoubleConvertor::convert(value);
   };
 }

@@ -5,7 +5,7 @@
 - **Base:** `origin/main` @ `c6a56592`
 - **Branch:** `chore/agent-rules-and-hygiene-guard`
 - **Sibling reference:** [Platform #444](https://github.com/infinite-research/infinite-rfq-platform/pull/444) (60 matched Astra trials, separate role and test-quality checks, and the earlier 18-run study).
-- **Risk tier:** **R2** (instruction checks, Linux test dispatch and the network benchmark fixture; no production engine, CMake, ABI or dictionary changes)
+- **Risk tier:** **R2** (instruction checks, Linux test dispatch and benchmark fixtures; no production engine, CMake, ABI or dictionary changes)
 - **Tracking:** `infinite-research/infinite-fix-engine-cpp#10`. No Linear ticket is attached; this record claims no waiver.
 
 ## What Changed & Why
@@ -24,6 +24,10 @@
   4. Adds the check as a step in the `.github/workflows/format.yml` Formatting Check job, after the clang-format step. It runs only when formatting first succeeds. The job executes the PR's own candidate checker and tests, so a passing run is not an independent attestation.
 - [Both Linux Release jobs](https://github.com/infinite-research/infinite-fix-engine-cpp/actions/runs/48937751930) reached the performance step with an empty command. The runner label had changed, but test paths were set only for `ubuntu-latest`. Unquoted `test -f $pt` became a one-argument test of the nonempty string `-f`. The Linux job now requires CMake's `test/at`, `test/pt` and `test/ut` executables and uses them directly. TLS on and off, both acceptance modes, both performance groups, unit tests and the separate manual Windows job remain in scope.
 - Scope of the `.env` check: it runs `git ls-files -z` with an explicit `--git-dir`/`--work-tree` for the checked root, without pathspecs, filters basenames in Python, and prints paths as Python string literals. It removes inherited Git repository, index, object, config-injection and pathspec overrides (`git rev-parse --local-env-vars` plus the `GIT_*_PATHSPECS` switches) from the Git environment. It only sees files in the Git index and does not inspect untracked or ignored working-tree files, file contents, or history. If `.git` is absent at the checked root or Git cannot read it, the check fails; it never falls back to an enclosing repository. Setting `INFINITE_RFQ_HYGIENE_ALLOW_UNREACHABLE_GITDIR=1` skips it instead and prints a `SKIPPED:` line.
+
+### Release conversion benchmarks
+
+[Linux Release without TLS](https://github.com/infinite-research/infinite-fix-engine-cpp/actions/runs/48978447055/job/150645285472) passed both network cases but failed to measure `StringToInteger`. Catch2 protects the result, but a compiler can still precompute a conversion of a literal. The four `TypeConversions` cases now use Catch2's input barrier before conversion. The values, string construction, calibration settings and CI failure handling stay the same. Check all four conversions in Release and both Linux jobs on the PR. Timings from the previous literal inputs are not a performance baseline.
 
 ## Local Verification
 
