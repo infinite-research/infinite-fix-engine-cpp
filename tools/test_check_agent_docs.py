@@ -122,6 +122,9 @@ class AgentDocsHygieneTests(unittest.TestCase):
         # Optional checklist extras: none, some or all of them.
         for rules in (RULES_FIXTURE.replace("- Checklist one.\n", ""), RULES_FIXTURE + "- Checklist two.\n"):
             self.assert_docs(AGENTS_FIXTURE, rules, None)
+        for divider in ("---", "***", "___"):
+            agents = AGENTS_FIXTURE.replace("- Checklist one.\n", f"- Checklist one.\n{divider}\n")
+            self.assert_docs(agents, RULES_FIXTURE, None)
         # Outside the strict areas a checklist bullet includes its unindented continuation.
         lazy = AGENTS_FIXTURE.replace("- Checklist two.\n", "- Checklist two,\ncontinued lazily.\n")
         self.assert_docs(lazy, RULES_FIXTURE + "- Checklist two, continued lazily.\n", None)
@@ -233,6 +236,12 @@ class AgentDocsHygieneTests(unittest.TestCase):
         self.assert_docs(AGENTS_FIXTURE, truncated, "missing verbatim from AGENTS.md: Hard rule two,")
         self.assert_docs(AGENTS_FIXTURE, truncated, "missing hard rule from AGENTS.md: Hard rule two, wrapped.")
         self.assert_docs(AGENTS_FIXTURE, RULES_FIXTURE + "- Unmatched rule.\n", "missing verbatim")
+        # Matching text in both files cannot turn a heading into a rule.
+        for underline in ("  ---", "  ==="):
+            last = "- Hard rule five.\n"
+            nested = last + underline + "\n"
+            self.assert_docs(AGENTS_FIXTURE.replace(last, nested), RULES_FIXTURE.replace(last, nested),
+                             "heading inside rule list")
         unsupported = "unsupported list syntax"
         ambiguous = "must directly continue a bullet"
         for extra, expected in (
@@ -245,6 +254,8 @@ class AgentDocsHygieneTests(unittest.TestCase):
             ("  - Nested rule.\n", unsupported),
             ("-\n", unsupported),
             ("- - -\n", unsupported),
+            ("  ***\n", unsupported),
+            ("  ___\n", unsupported),
             ("### Notes\n", "heading inside rule list"),
             ("lazy continuation.\n", ambiguous),
             ("\n  Second paragraph.\n", ambiguous),

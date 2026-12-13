@@ -59,6 +59,9 @@ The review of `97583dcc` added controls for thematic breaks and underlined
 section boundaries. A root underline or a bare ATX heading with up to three
 leading spaces ends the section at level 1 or 2. A nested repeat of the
 hard-rules title still counts as a duplicate.
+The review of `d7dce891` added a case where the same rule in both files
+renders as a nested heading. It must fail. A thematic break after an
+ordinary checklist bullet ends it instead of becoming part of its text.
 Hosted builds and review verdicts are tracked on PR #10 by commit.
 
 ## Normative & Compatibility Impact

@@ -149,7 +149,7 @@ def extract_markdown_bullets(
     """Whitespace-folded `- ` bullets. With `errors`, report syntax that could hide rule text."""
     bullets: list[list[str]] = []
     attached = False
-    code, _ = scan_blocks(lines)
+    code, headings = scan_blocks(lines)
     for index, line in enumerate(lines):
         number = first_line + index
         text = line.strip()
@@ -157,13 +157,17 @@ def extract_markdown_bullets(
             attached = False
             if errors is not None and index - 1 not in code:
                 errors.append(f"{label}:{number}: fenced code is not allowed in rule text: {text!r}")
-        elif line.startswith("- ") and text != "-" and not re.fullmatch(r"(?:-[ \t]*){3,}", line):
-            bullets.append([text[2:]])
-            attached = True
-        elif not text or heading(line):
-            if text and bullets and errors is not None:
+        elif index in headings or not text:
+            if text and errors is not None and (bullets or headings[index][2]):
                 errors.append(f"{label}:{number}: heading inside rule list")
             attached = False
+        elif THEMATIC_BREAK.fullmatch(line.rstrip(" \t").expandtabs(4)):
+            attached = False
+            if errors is not None:
+                errors.append(f"{label}:{number}: unsupported list syntax (thematic break): {text!r}")
+        elif line.startswith("- ") and text != "-":
+            bullets.append([text[2:]])
+            attached = True
         elif LIST_ITEM.match(line):
             attached = False
             if errors is not None:
