@@ -123,6 +123,7 @@ class AgentDocsHygieneTests(unittest.TestCase):
             AGENTS_FIXTURE + "\n[ref]: <a\nb>\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE + "\n[ref]: <a\\ \nb>\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE + "\n[ref]: <a\\\t\nb>\nInfinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + "\n> [ref]: <a\\\nb\\ \nc>\n> Infinite RFQ Hard Rules\n> ---\n",
             AGENTS_FIXTURE + "\n[a]: /a\n    prose\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE.replace(heading, f"  {heading} ##"),
         ):
@@ -169,6 +170,7 @@ class AgentDocsHygieneTests(unittest.TestCase):
             AGENTS_FIXTURE + "\n[read\\\nfirst]: /guide\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE + '\n[guide]: /guide "Read\\\nfirst"\nInfinite RFQ Hard Rules\n---\n',
             AGENTS_FIXTURE + "\n[guide]: <read\\\nfirst>\nInfinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + "\n> [ref]: <a\\\nb\\\nc>\n> Infinite RFQ Hard Rules\n> ---\n",
             AGENTS_FIXTURE + '\n[a]: /a\n[b]: <b b>\n  "caption"\nInfinite RFQ\nHard Rules\n===\n',
             AGENTS_FIXTURE + "\n## Examples\n---\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE + "\n- Infinite RFQ Hard Rules\n  ---\n",
