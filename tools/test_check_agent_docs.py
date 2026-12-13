@@ -107,15 +107,22 @@ class AgentDocsHygieneTests(unittest.TestCase):
     def test_hard_rule_section_boundaries(self) -> None:
         self.root = self.make_repo()
         heading = checker.HARD_RULES_HEADING
+        # An H1, or an H2 with up to three leading spaces, ends the section before `- Not a hard rule.`
         for agents in (
             AGENTS_FIXTURE,
             AGENTS_FIXTURE.replace("## Later", "   ## Later"),
+            AGENTS_FIXTURE.replace("## Later", "# Later"),
+            AGENTS_FIXTURE.replace("## Later", "   # Later"),
             AGENTS_FIXTURE.replace(heading, f"  {heading} ##"),
         ):
             self.assert_docs(agents, RULES_FIXTURE, None)
         # Optional checklist extras: none, some or all of them.
         for rules in (RULES_FIXTURE.replace("- Checklist one.\n", ""), RULES_FIXTURE + "- Checklist two.\n"):
             self.assert_docs(AGENTS_FIXTURE, rules, None)
+        # Outside the strict areas a checklist bullet includes its unindented continuation.
+        lazy = AGENTS_FIXTURE.replace("- Checklist two.\n", "- Checklist two,\ncontinued lazily.\n")
+        self.assert_docs(lazy, RULES_FIXTURE + "- Checklist two, continued lazily.\n", None)
+        self.assert_docs(lazy, RULES_FIXTURE + "- Checklist two,\n", "missing verbatim from AGENTS.md: Checklist two,")
         for agents in (
             AGENTS_FIXTURE.replace(heading, "## Other Rules"),
             AGENTS_FIXTURE.replace("- Hard rule two,", f"{heading}\n\n- Hard rule two,"),
@@ -126,8 +133,81 @@ class AgentDocsHygieneTests(unittest.TestCase):
             AGENTS_FIXTURE.replace("- Hard rule five.\n", ""),
             AGENTS_FIXTURE.replace("- Hard rule five.", "- Hard rule four."),
             AGENTS_FIXTURE.replace(HARD_RULES, "No bullets.\n"),
+            # Setext headings with the same text repeat the section, single- or multi-line.
+            AGENTS_FIXTURE + "\nInfinite RFQ Hard Rules\n-----------------------\n",
+            AGENTS_FIXTURE + "\n  Infinite RFQ   Hard Rules\n===\n",
+            AGENTS_FIXTURE + "\nInfinite RFQ\nHard Rules\n---\n",
+            AGENTS_FIXTURE.replace(heading, "Infinite RFQ Hard Rules\n---"),
         ):
             self.assert_docs(agents, RULES_FIXTURE, SECTION_ERROR)
+        # Not setext headings: a lazy list continuation above a thematic break, and a longer paragraph.
+        for extra in ("Infinite RFQ Hard Rules\n---\n", "\nIntro.\nInfinite RFQ Hard Rules\n---\n"):
+            self.assert_docs(AGENTS_FIXTURE + extra, RULES_FIXTURE, None)
+
+    def test_fenced_examples_supply_no_headings_or_rules(self) -> None:
+        self.root = self.make_repo()
+        heading = checker.HARD_RULES_HEADING
+        example = f"{heading}\n\n# Not a boundary\n- Hard rule one.\n- Example only.\nInfinite RFQ Hard Rules\n---\n"
+        checklist = "## CI / PR Checklist"
+        # Examples beside the real section: backtick or tilde, indented, longer and nested fences, in a list item.
+        for fence in (
+            f"```markdown\n{example}```\n",
+            f"~~~\n{example}~~~~~\n",
+            f"   ```\n{example}  ```   \n",
+            f"````\n```\n{example}```\n~~~\n````\n",
+            f"~~~\n```\n{example}~~~\n",
+            f"- Example list.\n  ```\n  {heading}\n  ```\n",
+            f"- ```md\n  {heading}\n  ```\n",
+            f"1. ~~~\n   {heading}\n   ~~~\n",
+            f"- Outer\n  - ```\n    {heading}\n  ```\n  {heading}\n  ```\n",
+        ):
+            self.assert_docs(AGENTS_FIXTURE.replace(checklist, fence + "\n" + checklist), RULES_FIXTURE, None)
+            trailing = AGENTS_FIXTURE + "\n## Examples\n\n" + fence
+            self.assert_docs(trailing, RULES_FIXTURE, None)
+            # Checklist text inside an example is not a copyable bullet.
+            self.assert_docs(trailing, RULES_FIXTURE + "- Example only.\n", "missing verbatim")
+        # An unclosed fence in a list item ends with the item, so the root heading stays visible.
+        unclosed_item = AGENTS_FIXTURE.replace("- Checklist two.\n", f"- Checklist two.\n  ```\n  {heading}\n")
+        self.assert_docs(unclosed_item, RULES_FIXTURE, None)
+        # Not fences: four-space indentation and backticks in a backtick info string.
+        for opener in ("    ```\n", "``` a`b\n"):
+            self.assert_docs(AGENTS_FIXTURE.replace(checklist, opener + "\n" + checklist), RULES_FIXTURE, None)
+        # The heading or whole section only inside an example, or hidden by an open fence, does not count.
+        for opener, closer in (
+            ("```", "```"),
+            ("~~~", "~~~"),
+            ("```", ""),
+            ("```", "~~~"),
+            ("````", "```"),
+            ("```", "```bash"),
+            ("```", "    ```"),
+            ("Text.\n2. example\n   ```", "```"),
+        ):
+            hidden = AGENTS_FIXTURE.replace(heading, f"{opener}\n{heading}").replace("## Later", f"{closer}\n## Later")
+            self.assert_docs(hidden, RULES_FIXTURE, SECTION_ERROR)
+
+    def test_fenced_code_is_rejected_in_rule_text(self) -> None:
+        self.root = self.make_repo()
+        fenced = "fenced code is not allowed in rule text"
+        for fence, closed in (
+            ("```\n## Later\n- Hidden rule.\n```\n", True),
+            ("  ```\n  - Hidden rule.\n  ```\n", True),
+            ("~~~\nunclosed\n", False),
+            ("- ~~~\n  - Hidden rule.\n  ~~~\n", True),
+        ):
+            # Preamble, between rules, and after the last rule; rules after a closed fence stay in the section.
+            for agents in (
+                AGENTS_FIXTURE.replace("Run the checker", fence + "\nRun the checker"),
+                AGENTS_FIXTURE.replace("- Hard rule three.\n", "- Hard rule three.\n" + fence),
+                AGENTS_FIXTURE.replace("- Hard rule five.\n", "- Hard rule five.\n" + fence),
+            ):
+                write_docs(self.root, agents, RULES_FIXTURE)
+                errors = checker.check_repo(self.root)
+                self.assertTrue(any(fenced in e for e in errors), errors)
+                if closed:
+                    self.assertFalse(any(SECTION_ERROR in e for e in errors), errors)
+            self.assert_docs(AGENTS_FIXTURE, fence + RULES_FIXTURE, f".omp/RULES.md:1: {fenced}")
+            self.assert_docs(AGENTS_FIXTURE, RULES_FIXTURE + fence, fenced)
 
     def test_rule_bullets_are_whole_and_unambiguous(self) -> None:
         self.root = self.make_repo()

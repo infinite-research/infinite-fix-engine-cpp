@@ -20,6 +20,7 @@
      - in `.omp/RULES.md` and the hard-rule section, use column-zero `- ` items and indent wrapped lines. Other list markers, headings inside the list and detached or unindented text after a bullet fail. Outside those two strict areas a checklist bullet includes its unindented Markdown continuation, so copying only the first line does not count;
      - every `.omp/RULES.md` bullet equals a whole `AGENTS.md` bullet after whitespace normalization (copying any or all `## CI / PR Checklist` bullets is optional);
      - `AGENTS.md` has exactly one `Infinite RFQ Hard Rules` heading, at level 2 with up to three leading spaces, holding at least five distinct bullets; the next level-1 or level-2 heading (also with up to three leading spaces) ends it. Every one of these bullets appears in `.omp/RULES.md`. The minimum catches a drop from five to four, not a coordinated replacement or a drop from six to five. Review the rule content itself;
+     - backtick and tilde examples elsewhere in the file cannot supply the heading, end the section or supply a matching checklist bullet. Keep fences out of the hard-rule section and sticky text. A second title underlined with `=` or `-` counts as a duplicate even if wrapped over multiple lines;
      - no file whose basename is `.env` or `.env.<suffix>` is tracked at the root or in any subdirectory, except `.env.example`, `.env.sample` and `.env.template`. The owner chose this dotted form over the legacy prefix match, so names such as `.environment`, `.envrc` and files inside a `.env.d/` directory are not flagged.
   4. Adds the check as a step in the `.github/workflows/format.yml` Formatting Check job, after the clang-format step. It runs only when formatting first succeeds. The job executes the PR's own candidate checker and tests, so a passing run is not an independent attestation.
 - [Both Linux Release jobs](https://github.com/infinite-research/infinite-fix-engine-cpp/actions/runs/48937751930) reached the performance step with an empty command. The runner label had changed, but test paths were set only for `ubuntu-latest`. Unquoted `test -f $pt` became a one-argument test of the nonempty string `-f`. The Linux job now requires CMake's `test/at`, `test/pt` and `test/ut` executables and uses them directly. TLS on and off, both acceptance modes, both performance groups, unit tests and the separate manual Windows job remain in scope.
@@ -31,7 +32,7 @@
 
 ## Local Verification
 
-Run on 2026-12-12 against the working tree:
+Results on 2026-12-12, before the fence and setext corrections:
 
 - `python3 tools/check_agent_docs.py`: exit 0
 - `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -s tools -p 'test_check_agent_docs.py'`: 7/7 pass. Every Git operation runs in a disposable repository with the stripped environment. Tests cover:
@@ -47,6 +48,14 @@ Run on 2026-12-12 against the working tree:
 - The original workflow checks did not build C++ locally. The [follow-up review](https://github.com/infinite-research/infinite-fix-engine-cpp/pull/10#pullrequestreview-6312833103) covers the benchmark that those jobs now run. Both `Socket` and `ThreadedSocket` use `127.0.0.1` for the listener and client in `src/pt.cpp`. Check both `[network]` cases in a Release build and confirm that neither listener uses a wildcard address. See the PR for results by commit.
 
 An earlier revision of this record reported that four hypothetical role decisions for this repository matched their expected answers. They were not re-run for this revision, and they do not measure compliance on real C++ changes.
+
+### Review corrections on `555ae68c`
+
+`python3 -B tools/check_agent_docs.py` passed and all nine guard tests passed.
+Pandoc rendered one hard-rules heading in the real document and two with
+either an ATX or an underlined duplicate. The guard accepted only the first
+document. The tests also cover fenced examples, including nested lists.
+Hosted builds and review verdicts are tracked on PR #10 by commit.
 
 ## Normative & Compatibility Impact
 

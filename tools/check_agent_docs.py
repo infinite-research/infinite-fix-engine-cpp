@@ -4,7 +4,8 @@
 Rule bullets are `- ` items at column 0. A bullet continues on indented lines that
 directly follow it. In `.omp/RULES.md` and the AGENTS.md hard-rule section, any other
 list syntax, and any text after the first bullet that is not such a continuation, is
-rejected so that no rule text can be dropped or left ambiguous.
+rejected so that no rule text can be dropped or left ambiguous. Fenced code there is
+rejected too; elsewhere it is an example and supplies no headings or bullets.
 """
 
 from __future__ import annotations
@@ -47,6 +48,10 @@ GIT_OVERRIDE_ENV = frozenset(
 )
 ATX_HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+|$)(.*)")
 LIST_ITEM = re.compile(r"[ \t]*(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$)")
+# A marker followed by 1-4 spaces of padding; otherwise content starts one column after it.
+LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|([0-9]{1,9})[.)])(?: {1,4}(?=\S)| |$)")
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+SETEXT_UNDERLINE = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
 
 
 def git_env() -> dict[str, str]:
@@ -64,15 +69,86 @@ def heading(line: str) -> tuple[int, str] | None:
     return len(match.group(1)), " ".join(words)
 
 
+def fenced_lines(lines: list[str]) -> set[int]:
+    """Indices of CommonMark fenced code lines, opener and closer included.
+
+    A fence opens with 3+ backticks (info without backticks) or tildes, indented 0-3 columns
+    past the open list item's content, and closes on an as-long run of the same character with
+    nothing after it. An unclosed fence runs to the end of the document, or of its list item:
+    a non-blank line indented less than the item's content ends both.
+    """
+    code: set[int] = set()
+    fence: tuple[str, int] | None = None
+    columns = [0]  # document root, then each open list item's content column
+    paragraph = False
+    for index, raw in enumerate(lines):
+        line = raw.rstrip(" \t").expandtabs(4)
+        if line and not line.startswith(" " * columns[-1]):
+            if paragraph and not (LIST_ITEM.match(line) or heading(line) or FENCE.match(line)):
+                continue
+            while not line.startswith(" " * columns[-1]):
+                columns.pop()
+            fence = None
+            paragraph = False
+        content = line[columns[-1]:]
+        if fence:
+            code.add(index)
+            match = FENCE.fullmatch(content)
+            if match and match[1][0] == fence[0] and len(match[1]) >= fence[1] and not match[2]:
+                fence = None
+            continue
+        # The first line of an item can open a fence itself. Only a nonempty
+        # item (numbered 1 for ordered lists) can interrupt a paragraph.
+        while marker := LIST_MARKER.match(content):
+            empty = marker.end() == len(content)
+            if paragraph and (empty or (marker[1] and int(marker[1]) != 1)):
+                break
+            if not empty or (index + 1 < len(lines) and lines[index + 1].strip(" \t")):
+                columns.append(columns[-1] + marker.end() + int(empty))
+            content = content[marker.end():]
+            paragraph = False
+        match = FENCE.fullmatch(content)
+        if match and not (match[1][0] == "`" and "`" in match[2]):
+            code.add(index)
+            fence = (match[1][0], len(match[1]))
+            paragraph = False
+        else:
+            paragraph = bool(content) and not heading(content) and not (
+                paragraph and SETEXT_UNDERLINE.fullmatch(content)
+            )
+    return code
+
+
+def setext_headings(lines: list[str], code: set[int]) -> list[str]:
+    """Normalized text of setext headings: the paragraph lines directly above a `=`/`-` underline."""
+    texts: list[str] = []
+    paragraph: list[str] = []
+    for index, line in enumerate(lines):
+        if index in code or not line.strip() or heading(line):
+            paragraph = []
+        elif paragraph and SETEXT_UNDERLINE.fullmatch(line):
+            texts.append(" ".join(" ".join(paragraph).split()))
+            paragraph = []
+        else:
+            paragraph.append(line)
+    return texts
+
+
 def extract_markdown_bullets(
     lines: list[str], label: str = "", errors: list[str] | None = None, first_line: int = 1
 ) -> list[str]:
     """Whitespace-folded `- ` bullets. With `errors`, report syntax that could hide rule text."""
     bullets: list[list[str]] = []
     attached = False
-    for number, line in enumerate(lines, first_line):
+    code = fenced_lines(lines)
+    for index, line in enumerate(lines):
+        number = first_line + index
         text = line.strip()
-        if line.startswith("- ") and text != "-" and not re.fullmatch(r"(?:-[ \t]*){3,}", line):
+        if index in code:
+            attached = False
+            if errors is not None and index - 1 not in code:
+                errors.append(f"{label}:{number}: fenced code is not allowed in rule text: {text!r}")
+        elif line.startswith("- ") and text != "-" and not re.fullmatch(r"(?:-[ \t]*){3,}", line):
             bullets.append([text[2:]])
             attached = True
         elif not text or heading(line):
@@ -96,15 +172,18 @@ def extract_markdown_bullets(
 def extract_section_bullets(
     lines: list[str], heading_text: str, label: str, errors: list[str]
 ) -> list[str] | None:
-    """Require a unique heading so a repeated section cannot hide later rules."""
+    """Require a unique heading so a repeated section cannot hide later rules.
+
+    Fenced examples supply no headings; a setext heading with the same text is a repeat.
+    """
     wanted = heading(heading_text)
     assert wanted is not None
-    starts = [i for i, line in enumerate(lines) if (heading(line) or (0, ""))[1] == wanted[1]]
-    if len(starts) != 1 or heading(lines[starts[0]]) != wanted:
+    code = fenced_lines(lines)
+    headings = {i: found for i, line in enumerate(lines) if i not in code and (found := heading(line))}
+    starts = [i for i, found in headings.items() if found[1] == wanted[1]]
+    if len(starts) != 1 or headings[starts[0]] != wanted or wanted[1] in setext_headings(lines, code):
         return None
-    end = starts[0] + 1
-    while end < len(lines) and (heading(lines[end]) or (9, ""))[0] > wanted[0]:
-        end += 1
+    end = next((i for i, found in headings.items() if i > starts[0] and found[0] <= wanted[0]), len(lines))
     return extract_markdown_bullets(lines[starts[0] + 1 : end], label, errors, starts[0] + 2)
 
 
