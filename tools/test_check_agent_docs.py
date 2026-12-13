@@ -130,6 +130,9 @@ class AgentDocsHygieneTests(unittest.TestCase):
         wrapped = AGENTS_FIXTURE.replace("- Checklist one.", "- Checklist one.\n      * * *\nStill attached.")
         self.assert_docs(wrapped, RULES_FIXTURE, "missing verbatim")
         self.assert_docs(wrapped, RULES_FIXTURE.replace("Checklist one.", "Checklist one. * * * Still attached."), None)
+        for quote in ("> Note.", "  > Note.\n  > More.", "> - Note."):
+            self.assert_docs(AGENTS_FIXTURE.replace("- Checklist one.", "- Checklist one.\n" + quote),
+                             RULES_FIXTURE, None)
         # Outside the strict areas a checklist bullet includes its unindented continuation.
         lazy = AGENTS_FIXTURE.replace("- Checklist two.\n", "- Checklist two,\ncontinued lazily.\n")
         self.assert_docs(lazy, RULES_FIXTURE + "- Checklist two, continued lazily.\n", None)
@@ -207,6 +210,29 @@ class AgentDocsHygieneTests(unittest.TestCase):
             hidden = AGENTS_FIXTURE.replace(heading, f"{opener}\n{heading}").replace("## Later", f"{closer}\n## Later")
             self.assert_docs(hidden, RULES_FIXTURE, SECTION_ERROR)
 
+    def test_html_blocks_cannot_supply_headings_or_rules(self) -> None:
+        self.root = self.make_repo()
+        for start, end in (
+            ("<!--", "-->"), ("<pre>", "</PRE>"), ("<script>", "</script>"),
+            ("<?xml", "?>"), ("<!DOCTYPE", ">"), ("<![CDATA[", "]]>"),
+            ("<div>", ""), ('<custom-tag id="x">', ""),
+        ):
+            def block(text: str) -> str:
+                return f"{start}\n{text}\n{end}\n\n"
+
+            hidden = AGENTS_FIXTURE if end else AGENTS_FIXTURE.replace("\n\n", "\n")
+            self.assert_docs(block(hidden), RULES_FIXTURE, SECTION_ERROR)
+            example = block(checker.HARD_RULES_HEADING + "\n- Example only.\n~~~")
+            self.assert_docs(example + AGENTS_FIXTURE, RULES_FIXTURE, None)
+            self.assert_docs(example + AGENTS_FIXTURE, RULES_FIXTURE + "- Example only.\n", "missing verbatim")
+        self.assert_docs("<!--\n" + AGENTS_FIXTURE, RULES_FIXTURE, SECTION_ERROR)
+        self.assert_docs(AGENTS_FIXTURE, "<!--\n" + RULES_FIXTURE + "-->\n", "HTML block")
+        self.assert_docs(AGENTS_FIXTURE.replace("- Hard rule one.", "<!--\n- Hard rule one.\n-->"),
+                         RULES_FIXTURE, "HTML block")
+        for prefix in ("- <!--\n  Example.\n", "> <pre>\n> Example.\n", "```\n<!--\n```\n",
+                       "<custom-tag id=>\n", "<em>Note</em>\n"):
+            self.assert_docs(prefix + AGENTS_FIXTURE, RULES_FIXTURE, None)
+
     def test_fenced_code_is_rejected_in_rule_text(self) -> None:
         self.root = self.make_repo()
         fenced = "fenced code is not allowed in rule text"
@@ -264,6 +290,7 @@ class AgentDocsHygieneTests(unittest.TestCase):
             ("    ***\n", unsupported),
             ("    ___\n", unsupported),
             ("\t***\n", unsupported),
+            ("  > Note.\n", "blockquote"),
             ("### Notes\n", "heading inside rule list"),
             ("lazy continuation.\n", ambiguous),
             ("\n  Second paragraph.\n", ambiguous),

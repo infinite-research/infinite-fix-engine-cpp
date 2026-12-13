@@ -4,8 +4,8 @@
 Rule bullets are `- ` items at column 0. A bullet continues on indented lines that
 directly follow it. In `.omp/RULES.md` and the AGENTS.md hard-rule section, any other
 list syntax, and any text after the first bullet that is not such a continuation, is
-rejected so that no rule text can be dropped or left ambiguous. Fenced code there is
-rejected too; elsewhere it is an example and supplies no headings or bullets.
+rejected so that no rule text can be dropped or left ambiguous. Fenced code and HTML
+blocks there are rejected too; elsewhere they supply no headings or bullets.
 """
 
 from __future__ import annotations
@@ -53,6 +53,21 @@ LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|([0-9]{1,9})[.)])(?: {1,4}(?=\S)| |$)"
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 SETEXT_UNDERLINE = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
 THEMATIC_BREAK = re.compile(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})")
+# CommonMark §4.6: block tags interrupt a paragraph, other complete tags do not.
+HTML_BLOCK_TAG = re.compile(
+    r"</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|"
+    r"dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|"
+    r"h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|"
+    r"optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|"
+    r"track|ul)(?=[ \t>]|/>|$)",
+    re.I,
+)
+HTML_TAG_LINE = re.compile(
+    r"</[A-Za-z][A-Za-z0-9-]*[ \t]*>|"
+    r"<[A-Za-z][A-Za-z0-9-]*"
+    r"(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*"
+    r"""(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|"[^"]*"|'[^']*'))?)*[ \t]*/?>"""
+)
 
 
 def git_env() -> dict[str, str]:
@@ -70,16 +85,36 @@ def heading(line: str) -> tuple[int, str] | None:
     return len(match.group(1)), " ".join(words)
 
 
-def scan_blocks(lines: list[str]) -> tuple[set[int], dict[int, tuple[int, str, bool]], set[int], set[int]]:
-    """Collect fenced lines, headings (level, title, nested), thematic breaks and list items.
+def html_block_end(content: str, *, paragraph: bool) -> tuple[str, ...] | None:
+    """Return block closers, () for a blank-line end, or None for inline text."""
+    if not re.match(r" {0,3}<", content):
+        return None
+    opening = content.lstrip(" ")
+    if re.match(r"<(?:pre|script|style|textarea)(?=[ \t>]|$)", opening, re.I):
+        return ("</pre>", "</script>", "</style>", "</textarea>")
+    if opening.startswith("<!--"):
+        return ("-->",)
+    if opening.startswith("<?"):
+        return ("?>",)
+    if opening.startswith("<![CDATA["):
+        return ("]]>",)
+    if re.match(r"<![A-Za-z]", opening):
+        return (">",)
+    if HTML_BLOCK_TAG.match(opening) or (not paragraph and HTML_TAG_LINE.fullmatch(opening)):
+        return ()
+    return None
+
+
+def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, str, bool]], set[int]]:
+    """Collect non-rule blocks, headings (level, title, nested) and list items.
 
     List items and quotes own their fences. Only an open paragraph can
     continue without its container prefix. Underlines belong to that same
     paragraph, not to text in a list that just ended.
     """
-    code: set[int] = set()
+    blocks: dict[int, str] = {}
     headings: dict[int, tuple[int, str, bool]] = {}
-    breaks: set[int] = set()
+    html_end: tuple[str, ...] | None = None
     items: set[int] = set()
     containers: list[int] = []  # relative list indentation, or zero for a quote
     fence = ""
@@ -96,6 +131,7 @@ def scan_blocks(lines: list[str]) -> tuple[set[int], dict[int, tuple[int, str, b
                 if paragraph and content and not (
                     heading(content) or LIST_MARKER.match(content) or FENCE.match(content)
                     or THEMATIC_BREAK.fullmatch(content) or re.match(r" {0,3}>", content)
+                    or html_block_end(content, paragraph=False) is not None
                 ):
                     paragraph.append(content)
                     lazy = True
@@ -103,17 +139,19 @@ def scan_blocks(lines: list[str]) -> tuple[set[int], dict[int, tuple[int, str, b
                     del containers[depth:]
                     paragraph.clear()
                     fence = ""
+                    html_end = None
                 break
         if lazy:
             continue
         if fence:
-            code.add(index)
+            blocks[index] = "fenced code"
             closer = FENCE.fullmatch(content)
             if closer and closer[1].startswith(fence) and not closer[2]:
                 fence = ""
             continue
-        while content and not THEMATIC_BREAK.fullmatch(content):
+        while content and html_end is None and not THEMATIC_BREAK.fullmatch(content):
             if quote := re.match(r" {0,3}> ?", content):
+                blocks[index] = "blockquote"
                 containers.append(0)
                 content = content[quote.end():]
             elif marker := LIST_MARKER.match(content):
@@ -128,9 +166,19 @@ def scan_blocks(lines: list[str]) -> tuple[set[int], dict[int, tuple[int, str, b
                 break
             paragraph.clear()
 
+        if html_end is None:
+            html_end = html_block_end(content, paragraph=bool(paragraph))
+        if html_end is not None:
+            blocks[index] = "HTML block"
+            paragraph.clear()
+            folded = content.lower()
+            if (not html_end and not content) or any(end in folded for end in html_end):
+                html_end = None
+            continue
+
         match = FENCE.fullmatch(content)
         if match and not (match[1][0] == "`" and "`" in match[2]):
-            code.add(index)
+            blocks[index] = "fenced code"
             fence = match[1]
         elif title := heading(content):
             # The instruction format accepts a bare ATX boundary indented
@@ -140,12 +188,12 @@ def scan_blocks(lines: list[str]) -> tuple[set[int], dict[int, tuple[int, str, b
             level = 1 if "=" in content else 2
             headings[index - len(paragraph)] = (level, " ".join(" ".join(paragraph).split()), bool(containers))
         elif THEMATIC_BREAK.fullmatch(content):
-            breaks.add(index)
+            blocks[index] = "unsupported list syntax (thematic break)"
         elif content and (paragraph or not content.startswith("    ")):
             paragraph.append(content)
             continue
         paragraph.clear()
-    return code, headings, breaks, items
+    return blocks, headings, items
 
 
 def extract_markdown_bullets(
@@ -154,22 +202,18 @@ def extract_markdown_bullets(
     """Whitespace-folded `- ` bullets. With `errors`, report syntax that could hide rule text."""
     bullets: list[list[str]] = []
     attached = False
-    code, headings, breaks, items = scan_blocks(lines)
+    blocks, headings, items = scan_blocks(lines)
     for index, line in enumerate(lines):
         number = first_line + index
         text = line.strip()
-        if index in code:
+        if index in blocks:
             attached = False
-            if errors is not None and index - 1 not in code:
-                errors.append(f"{label}:{number}: fenced code is not allowed in rule text: {text!r}")
+            if errors is not None and blocks.get(index - 1) != blocks[index]:
+                errors.append(f"{label}:{number}: {blocks[index]} is not allowed in rule text: {text!r}")
         elif index in headings or not text:
             if text and errors is not None and (bullets or headings[index][2]):
                 errors.append(f"{label}:{number}: heading inside rule list")
             attached = False
-        elif index in breaks:
-            attached = False
-            if errors is not None:
-                errors.append(f"{label}:{number}: unsupported list syntax (thematic break): {text!r}")
         elif line.startswith("- ") and text != "-":
             bullets.append([text[2:]])
             attached = True
@@ -196,7 +240,7 @@ def extract_section_bullets(
     """
     wanted = heading(heading_text)
     assert wanted is not None
-    _, headings, _, _ = scan_blocks(lines)
+    _, headings, _ = scan_blocks(lines)
     starts = [i for i, (_, title, _) in headings.items() if title == wanted[1]]
     if len(starts) != 1:
         return None

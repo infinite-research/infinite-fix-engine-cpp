@@ -66,6 +66,10 @@ Review of `c7bb87ed` found that a divider indented four spaces was still
 being copied into the bullet. Count indentation from the list item's
 content column. The checks cover spaces, tabs, an unrelated paragraph
 after the divider and a title whose underline is not a divider.
+The review of `f01674d6` identified two more boundaries. HTML blocks,
+including comments, cannot supply a heading or a checklist bullet.
+They are rejected inside the rule lists. Starting a blockquote ends the
+preceding checklist paragraph, but plain text can still continue it.
 Hosted builds and review verdicts are tracked on PR #10 by commit.
 
 ## Normative & Compatibility Impact
