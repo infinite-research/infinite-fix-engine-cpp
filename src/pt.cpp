@@ -53,7 +53,6 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
-#include <thread>
 
 static FIX42::NewOrderSingle makeNewOrderSingle() {
   FIX::ClOrdID clOrdID("ORDERID");
@@ -275,7 +274,7 @@ static void waitUntil(Ready ready, std::chrono::steady_clock::duration timeout, 
     if (std::chrono::steady_clock::now() >= deadline) {
       throw std::runtime_error(failure);
     }
-    std::this_thread::sleep_for(std::chrono::microseconds(100));
+    FIX::process_sleep(0.0001); // Preserve the benchmark's yield on Windows.
   }
 }
 

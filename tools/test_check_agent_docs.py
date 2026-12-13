@@ -172,6 +172,8 @@ class AgentDocsHygieneTests(unittest.TestCase):
             # Setext headings with the same text repeat the section, single- or multi-line.
             AGENTS_FIXTURE + "\nInfinite RFQ Hard Rules\n-----------------------\n",
             AGENTS_FIXTURE + "\n  Infinite RFQ   Hard Rules\n  ===\n",
+            AGENTS_FIXTURE + "\n## Infinite RFQ\u00a0Hard Rules\n\n- Unchecked rule.\n",
+            AGENTS_FIXTURE + "\nInfinite RFQ\u00a0Hard Rules\n---\n\n- Unchecked rule.\n",
             AGENTS_FIXTURE + "\n## Intro\n\n  Infinite RFQ   Hard Rules\n===\n",
             AGENTS_FIXTURE + "\nInfinite RFQ\nHard Rules\n---\n",
             AGENTS_FIXTURE + "\n[ref]: /url\nInfinite RFQ Hard Rules\n---\n- Additional rule.\n",

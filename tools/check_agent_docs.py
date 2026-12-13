@@ -310,7 +310,7 @@ def extract_section_bullets(
     wanted = heading(heading_text)
     assert wanted is not None
     _, headings, _ = scan_blocks(lines)
-    starts = [i for i, (_, title, _) in headings.items() if title == wanted[1]]
+    starts = [i for i, (_, title, _) in headings.items() if " ".join(title.split()) == wanted[1]]
     if len(starts) != 1:
         return None
     start = starts[0]
