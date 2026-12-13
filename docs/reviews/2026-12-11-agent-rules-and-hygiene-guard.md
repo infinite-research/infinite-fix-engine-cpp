@@ -74,6 +74,11 @@ At `69a1d54a`, a leading link reference definition hid an underlined
 duplicate from the guard. Exclude definitions from the title, but keep
 ordinary prose. A definition alone cannot supply a hard rule or a
 checklist bullet. Inline links and code are still allowed.
+At `27a3d1c8`, a tab after a bullet marker or indentation on a second
+definition could change the checker's result. Ignore paragraph padding
+when matching definitions, including wrapped labels and titles. Report
+the first line of the offending bullet in each file. Detached definitions
+after the hard rules still fail, even just before a new heading.
 Hosted builds and review verdicts are tracked on PR #10 by commit.
 
 ## Normative & Compatibility Impact

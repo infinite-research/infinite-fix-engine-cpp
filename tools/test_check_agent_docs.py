@@ -119,6 +119,9 @@ class AgentDocsHygieneTests(unittest.TestCase):
             AGENTS_FIXTURE + "\nOrdinary prose\n[ref]: /url\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE + "\n[ref]: /url\nOrdinary prose\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE + "\n[ref]: /a(b\nInfinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + "\n[ref]: /a)(b\nInfinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + "\n[ref]: <a\nb>\nInfinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + "\n[a]: /a\n    prose\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE.replace(heading, f"  {heading} ##"),
         ):
             self.assert_docs(agents, RULES_FIXTURE, None)
@@ -159,6 +162,11 @@ class AgentDocsHygieneTests(unittest.TestCase):
             AGENTS_FIXTURE + "\nInfinite RFQ\nHard Rules\n---\n",
             AGENTS_FIXTURE + "\n[ref]: /url\nInfinite RFQ Hard Rules\n---\n- Additional rule.\n",
             AGENTS_FIXTURE + "\n[ref]: /a(b)\nInfinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + "\n[a]: /a\n    [b]: /b\nInfinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + "\n[a]: /a\n\t[b]: /b\nInfinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + "\n[read\\\nfirst]: /guide\nInfinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + '\n[guide]: /guide "Read\\\nfirst"\nInfinite RFQ Hard Rules\n---\n',
+            AGENTS_FIXTURE + "\n[guide]: <read\\\nfirst>\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE + '\n[a]: /a\n[b]: <b b>\n  "caption"\nInfinite RFQ\nHard Rules\n===\n',
             AGENTS_FIXTURE + "\n## Examples\n---\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE + "\n- Infinite RFQ Hard Rules\n  ---\n",
@@ -167,6 +175,11 @@ class AgentDocsHygieneTests(unittest.TestCase):
             AGENTS_FIXTURE.replace(heading, "Infinite RFQ Hard Rules\n---"),
         ):
             self.assert_docs(agents, RULES_FIXTURE, SECTION_ERROR)
+        # A detached definition before a new heading is still inside the strict section.
+        self.assert_docs(AGENTS_FIXTURE.replace("## Later", "\n[ref]: /url\nLater\n-----"),
+                         RULES_FIXTURE, "must directly continue a bullet")
+        self.assert_docs(AGENTS_FIXTURE.replace("## Later", "\n[ref]: /url\n---"),
+                         RULES_FIXTURE, "thematic break")
         # An unindented === after a list paragraph is lazy text, not its underline.
         # An unindented --- ends the list with a thematic break.
         for extra in (
@@ -287,11 +300,20 @@ class AgentDocsHygieneTests(unittest.TestCase):
             appended = f"{last}``` a`b\n{underline}\n- Hard rule six.\n"
             self.assert_docs(AGENTS_FIXTURE.replace(last, appended), RULES_FIXTURE,
                              "missing hard rule from AGENTS.md: Hard rule six.")
-        for payload, expected in (("[ref]: /url", "link reference definition"),
-                                  ("[ref]:\n  /url", "link reference definition"),
-                                  ("[ref](/url)", None), ("`[ref]: /url`", None)):
+        for payload in (
+            "[ref]: /url", "[ref]:\n  /url", "\t[ref]: /url", "[read\\\n  first]: /guide",
+            '[guide]: /guide "Read\\\n  first"', "[guide]: <read\\\n  first>",
+        ):
+            write_docs(self.root, AGENTS_FIXTURE.replace("Hard rule one.", payload),
+                       RULES_FIXTURE.replace("Hard rule one.", payload))
+            errors = checker.check_repo(self.root)
+            for label, source in (("AGENTS.md", AGENTS_FIXTURE), (".omp/RULES.md", RULES_FIXTURE)):
+                line = source.splitlines().index("- Hard rule one.") + 1
+                self.assertTrue(any(f"{label}:{line}: link reference definition" in e for e in errors), errors)
+            self.assertTrue(any(SECTION_ERROR in e for e in errors), errors)
+        for payload in ("[ref](/url)", "`[ref]: /url`"):
             self.assert_docs(AGENTS_FIXTURE.replace("Hard rule one.", payload),
-                             RULES_FIXTURE.replace("Hard rule one.", payload), expected)
+                             RULES_FIXTURE.replace("Hard rule one.", payload), None)
         # Matching text in both files cannot turn a heading into a rule.
         for underline in ("  ---", "  ==="):
             last = "- Hard rule five.\n"

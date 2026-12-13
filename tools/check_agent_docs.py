@@ -59,7 +59,8 @@ LINK_DEFINITION = re.compile(
     r" {0,3}\[(?![ \t\n]*\])(?:\\.|[^\[\]\\]){1,999}\]:[ \t]*(?:\n[ \t]*)?"
     r"(?:<(?:\\.|[^<>\\\n])*>|(?P<bare>(?!<)[^\x00-\x20\x7f]+))"
     r'''(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?'''
-    r"[ \t]*(?:\n|\Z)"
+    r"[ \t]*(?:\n|\Z)",
+    re.DOTALL,  # A backslash can precede a line break in a label, title or angle destination.
 )
 THEMATIC_BREAK = re.compile(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})")
 # CommonMark §4.6: block tags interrupt a paragraph, other complete tags do not.
@@ -118,7 +119,7 @@ def after_definitions(text: str) -> int:
     """Skip only a paragraph's leading definitions, not ordinary prose."""
     start = 0
     while match := LINK_DEFINITION.match(text, start):
-        # Bare destinations require balanced, unescaped parentheses.
+        # Only unescaped parentheses must balance in a bare destination.
         depth = 0
         for token in re.findall(r"\\.|[()]", match["bare"] or ""):
             depth += (token == "(") - (token == ")")
@@ -210,7 +211,7 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
             headings[index] = (*title, heading(raw) is None)
         elif paragraph and SETEXT_UNDERLINE.fullmatch(content):
             level = 1 if "=" in content else 2
-            text = "\n".join(paragraph)
+            text = "\n".join(line.lstrip(" ") for line in paragraph)
             start = after_definitions(text)
             if start < len(text):
                 first = index - len(paragraph) + text.count("\n", 0, start)
@@ -230,7 +231,7 @@ def extract_markdown_bullets(
     lines: list[str], label: str = "", errors: list[str] | None = None, first_line: int = 1
 ) -> list[str]:
     """Whitespace-folded `- ` bullets. With `errors`, report syntax that could hide rule text."""
-    bullets: list[list[str]] = []
+    bullets: list[tuple[int, list[str]]] = []
     attached = False
     blocks, headings, items = scan_blocks(lines)
     for index, line in enumerate(lines):
@@ -245,24 +246,24 @@ def extract_markdown_bullets(
                 errors.append(f"{label}:{number}: heading inside rule list")
             attached = False
         elif line.startswith("- ") and text != "-":
-            bullets.append([text[2:]])
+            bullets.append((number, [text[2:].lstrip(" \t")]))
             attached = True
         elif index in items or (errors is not None and LIST_ITEM.match(line)):
             attached = False
             if errors is not None:
                 errors.append(f"{label}:{number}: unsupported list syntax (use `- ` at column 0): {text!r}")
         elif attached and (errors is None or line[0] in " \t"):
-            bullets[-1].append(text)
+            bullets[-1][1].append(text)
         elif bullets and errors is not None:
             errors.append(
                 f"{label}:{number}: text after rule bullets must directly continue a bullet "
                 f"on an indented line: {text!r}"
             )
     result = []
-    for parts in bullets:
-        if parts[0].lstrip().startswith("[") and after_definitions("\n".join(parts)):
+    for number, parts in bullets:
+        if parts[0].startswith("[") and after_definitions("\n".join(parts)):
             if errors is not None:
-                errors.append(f"{label}: link reference definition instead of rule text")
+                errors.append(f"{label}:{number}: link reference definition instead of rule text")
             continue
         result.append(" ".join(" ".join(parts).split()))
     return result
