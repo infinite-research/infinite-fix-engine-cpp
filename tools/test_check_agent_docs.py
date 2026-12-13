@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import os
 from pathlib import Path
@@ -350,9 +351,23 @@ class AgentDocsHygieneTests(unittest.TestCase):
             "[ref](/url)", "`[ref]: /url`", "[guide]: <read\n  first>",
             "[guide]: <read\\ \n  first>", "[guide]: <read\\\t\n  first>",
             "[guide]: <read\\\n  more\\ \n  first>",
+            "[Read guide](/guide)", "Read the [guide](/guide).", "Read the [](/guide) guide.",
+            "\\[](/guide)", "[](/a) then [read](/b).",
         ):
             self.assert_docs(AGENTS_FIXTURE.replace("Hard rule one.", payload),
                              RULES_FIXTURE.replace("Hard rule one.", payload), None)
+        # Links with empty or whitespace labels render no rule text, even when mirrored in both files.
+        for payload in (
+            "[](/guide)", "[ \t](/guide)", "[\u00a0](/guide)", '[](</a b> "Title")',
+            "[](/a(b)c 'Title')", "[](/a) [ ](/b)", "[](/a)\n  [](/b)",
+        ):
+            write_docs(self.root, AGENTS_FIXTURE.replace("Hard rule one.", payload),
+                       RULES_FIXTURE.replace("Hard rule one.", payload))
+            errors = checker.check_repo(self.root)
+            for label, source in (("AGENTS.md", AGENTS_FIXTURE), (".omp/RULES.md", RULES_FIXTURE)):
+                line = checker.split_lines(source).index("- Hard rule one.") + 1
+                self.assertIn(f"{label}:{line}: rule bullet has no visible text", errors, payload)
+            self.assertTrue(any(SECTION_ERROR in e for e in errors), (payload, errors))
         # Matching text in both files cannot turn a heading into a rule.
         for underline in ("  ---", "  ==="):
             last = "- Hard rule five.\n"
@@ -573,6 +588,35 @@ class AgentDocsHygieneTests(unittest.TestCase):
         (self.root / ".omp/RULES.md").symlink_to(self.root / "AGENTS.md")
         self.assertEqual([".omp/RULES.md must exist as a regular file"], checker.check_repo(self.root))
 
+    def test_read_errors_are_labelled_and_other_inputs_continue(self) -> None:
+        self.root = self.make_repo()
+        track(self.root, ".env")
+
+        def denied() -> None:
+            raise PermissionError(errno.EACCES, "Permission denied")
+
+        def unreadable() -> mock.MagicMock:
+            source = mock.MagicMock()
+            source.__enter__.return_value.read.side_effect = OSError(errno.EIO, "Input/output error")
+            return source
+
+        # File checks, open and read each fail for one input only.
+        for name in ("AGENTS.md", ".omp/RULES.md"):
+            for method, failure, reason in (
+                ("is_file", denied, "Permission denied"),
+                ("open", denied, "Permission denied"),
+                ("open", unreadable, "Input/output error"),
+            ):
+                def patched(path, *args, real=getattr(Path, method), failure=failure,
+                            target=self.root / name, **kwargs):
+                    return failure() if path == target else real(path, *args, **kwargs)
+
+                with self.subTest(name=name, method=method, reason=reason), mock.patch.object(Path, method, patched):
+                    self.assertEqual(
+                        [f"{name} cannot be read ({reason})", "tracked .env file(s): '.env'"],
+                        checker.check_repo(self.root),
+                    )
+
     def test_sparse_directory_must_be_readable_before_claiming_clean(self) -> None:
         root = self.make_repo()
         track(root, "hidden/.env.local", "visible/doc")
@@ -609,7 +653,13 @@ class AgentDocsHygieneTests(unittest.TestCase):
         excludes = self.base / "global-excludes"
         excludes.write_text(".env\n.env.*\n", encoding="utf-8")
         global_config = self.base / "global-gitconfig"
-        global_config.write_text(f"[core]\n\texcludesFile = {excludes}\n", encoding="utf-8")
+        # Git quotes the value, so `#`, `;` or spaces in TMPDIR survive.
+        git("config", "--file", str(global_config), "core.excludesFile", str(excludes))
+        stored = subprocess.check_output(
+            ["git", "config", "--file", str(global_config), "--get", "core.excludesFile"],
+            env=checker.git_env(), text=True,
+        )
+        self.assertEqual(str(excludes) + "\n", stored)
         os.environ["GIT_CONFIG_GLOBAL"] = str(global_config)
         root = self.make_repo()
 

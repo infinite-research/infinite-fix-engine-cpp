@@ -64,6 +64,11 @@ LINK_DEFINITION = re.compile(
     re.DOTALL,  # A backslash can precede a line break in a label, title or angle destination.
 )
 THEMATIC_BREAK = re.compile(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})")
+# An unescaped inline link with an empty or whitespace label renders no text.
+EMPTY_LINK = re.compile(
+    r"(?<!\\)\[\s*\]\(\s*(?:<[^<>\n]*>|[^\s()<]*(?:\([^\s()]*\)[^\s()]*)*)"
+    r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)"""
+)
 # CommonMark §4.6: block tags interrupt a paragraph, other complete tags do not.
 HTML_BLOCK_TAG = re.compile(
     r"</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|"
@@ -296,7 +301,12 @@ def extract_markdown_bullets(
                 errors.append(f"{label}:{number}: link reference definition instead of rule text")
             continue
         # Fold whitespace for identity only after resolving Markdown block boundaries.
-        result.append(" ".join(" ".join(parts).split()))
+        bullet = " ".join(" ".join(parts).split())
+        if not EMPTY_LINK.sub("", bullet).strip():
+            if errors is not None:
+                errors.append(f"{label}:{number}: rule bullet has no visible text")
+            continue
+        result.append(bullet)
     return result
 
 
@@ -323,11 +333,15 @@ def extract_section_bullets(
 
 def read_doc(path: Path, label: str, limit: int, errors: list[str]) -> list[str] | None:
     """Lines of a regular UTF-8 file of at most `limit` bytes, read no further than the limit."""
-    if not path.is_file() or path.is_symlink():
-        errors.append(f"{label} must exist as a regular file")
+    try:
+        if not path.is_file() or path.is_symlink():
+            errors.append(f"{label} must exist as a regular file")
+            return None
+        with path.open("rb") as source:
+            raw = source.read(limit + 1)
+    except OSError as exc:
+        errors.append(f"{label} cannot be read ({exc.strerror or exc})")
         return None
-    with path.open("rb") as source:
-        raw = source.read(limit + 1)
     if len(raw) > limit:
         errors.append(f"{label} exceeds {limit} bytes")
         return None
