@@ -121,6 +121,8 @@ class AgentDocsHygieneTests(unittest.TestCase):
             AGENTS_FIXTURE + "\n[ref]: /a(b\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE + "\n[ref]: /a)(b\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE + "\n[ref]: <a\nb>\nInfinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + "\n[ref]: <a\\ \nb>\nInfinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + "\n[ref]: <a\\\t\nb>\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE + "\n[a]: /a\n    prose\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE.replace(heading, f"  {heading} ##"),
         ):
@@ -311,7 +313,11 @@ class AgentDocsHygieneTests(unittest.TestCase):
                 line = source.splitlines().index("- Hard rule one.") + 1
                 self.assertTrue(any(f"{label}:{line}: link reference definition" in e for e in errors), errors)
             self.assertTrue(any(SECTION_ERROR in e for e in errors), errors)
-        for payload in ("[ref](/url)", "`[ref]: /url`"):
+        for payload in (
+            "[ref](/url)", "`[ref]: /url`", "[guide]: <read\n  first>",
+            "[guide]: <read\\ \n  first>", "[guide]: <read\\\t\n  first>",
+            "[guide]: <read\\\n  more\\ \n  first>",
+        ):
             self.assert_docs(AGENTS_FIXTURE.replace("Hard rule one.", payload),
                              RULES_FIXTURE.replace("Hard rule one.", payload), None)
         # Matching text in both files cannot turn a heading into a rule.

@@ -79,6 +79,10 @@ definition could change the checker's result. Ignore paragraph padding
 when matching definitions, including wrapped labels and titles. Report
 the first line of the offending bullet in each file. Detached definitions
 after the hard rules still fail, even just before a new heading.
+At `55a0b473`, trimming an angle destination before reading it changed
+a backslash followed by whitespace into an escaped line break. Preserve
+trailing spaces and tabs until after recognizing definitions in both
+bullets and heading text.
 Hosted builds and review verdicts are tracked on PR #10 by commit.
 
 ## Normative & Compatibility Impact

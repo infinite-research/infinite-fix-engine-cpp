@@ -146,7 +146,11 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
     fence = ""
     paragraph: list[str] = []
     for index, raw in enumerate(lines):
-        content = raw.rstrip(" \t").expandtabs(4)
+        # Trim block markers, but keep paragraph whitespace: a backslash
+        # before a space does not escape the following newline.
+        line = raw.rstrip(" \t")
+        trailing = raw[len(line):]
+        content = line.expandtabs(4)
         lazy = False
         for depth, indent in enumerate(containers):
             if indent and (not content or content.startswith(" " * indent)):
@@ -159,7 +163,7 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
                     or THEMATIC_BREAK.fullmatch(content) or re.match(r" {0,3}>", content)
                     or html_block_end(content, paragraph=False) is not None
                 ):
-                    paragraph.append(content)
+                    paragraph.append(content.lstrip(" ") + trailing)
                     lazy = True
                 else:
                     del containers[depth:]
@@ -211,7 +215,7 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
             headings[index] = (*title, heading(raw) is None)
         elif paragraph and SETEXT_UNDERLINE.fullmatch(content):
             level = 1 if "=" in content else 2
-            text = "\n".join(line.lstrip(" ") for line in paragraph)
+            text = "\n".join(paragraph)
             start = after_definitions(text)
             if start < len(text):
                 first = index - len(paragraph) + text.count("\n", 0, start)
@@ -221,7 +225,7 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
         elif THEMATIC_BREAK.fullmatch(content):
             blocks[index] = "unsupported list syntax (thematic break)"
         elif content and (paragraph or not content.startswith("    ")):
-            paragraph.append(content)
+            paragraph.append(content.lstrip(" ") + trailing)
             continue
         paragraph.clear()
     return blocks, headings, items
@@ -246,14 +250,14 @@ def extract_markdown_bullets(
                 errors.append(f"{label}:{number}: heading inside rule list")
             attached = False
         elif line.startswith("- ") and text != "-":
-            bullets.append((number, [text[2:].lstrip(" \t")]))
+            bullets.append((number, [line[2:].lstrip(" \t")]))
             attached = True
         elif index in items or (errors is not None and LIST_ITEM.match(line)):
             attached = False
             if errors is not None:
                 errors.append(f"{label}:{number}: unsupported list syntax (use `- ` at column 0): {text!r}")
         elif attached and (errors is None or line[0] in " \t"):
-            bullets[-1][1].append(text)
+            bullets[-1][1].append(line.lstrip(" \t"))
         elif bullets and errors is not None:
             errors.append(
                 f"{label}:{number}: text after rule bullets must directly continue a bullet "
