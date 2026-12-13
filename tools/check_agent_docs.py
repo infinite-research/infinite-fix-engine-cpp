@@ -70,8 +70,8 @@ def heading(line: str) -> tuple[int, str] | None:
     return len(match.group(1)), " ".join(words)
 
 
-def scan_blocks(lines: list[str]) -> tuple[set[int], dict[int, tuple[int, str, bool]]]:
-    """Collect fenced lines and headings (level, title, nested) by first line.
+def scan_blocks(lines: list[str]) -> tuple[set[int], dict[int, tuple[int, str, bool]], set[int], set[int]]:
+    """Collect fenced lines, headings (level, title, nested), thematic breaks and list items.
 
     List items and quotes own their fences. Only an open paragraph can
     continue without its container prefix. Underlines belong to that same
@@ -79,6 +79,8 @@ def scan_blocks(lines: list[str]) -> tuple[set[int], dict[int, tuple[int, str, b
     """
     code: set[int] = set()
     headings: dict[int, tuple[int, str, bool]] = {}
+    breaks: set[int] = set()
+    items: set[int] = set()
     containers: list[int] = []  # relative list indentation, or zero for a quote
     fence = ""
     paragraph: list[str] = []
@@ -118,6 +120,7 @@ def scan_blocks(lines: list[str]) -> tuple[set[int], dict[int, tuple[int, str, b
                 empty = marker.end() == len(content)
                 if paragraph and (empty or (marker[1] and int(marker[1]) != 1)):
                     break
+                items.add(index)
                 if not empty or (index + 1 < len(lines) and lines[index + 1].strip(" \t")):
                     containers.append(marker.end() + int(empty))
                 content = content[marker.end():]
@@ -136,11 +139,13 @@ def scan_blocks(lines: list[str]) -> tuple[set[int], dict[int, tuple[int, str, b
         elif paragraph and SETEXT_UNDERLINE.fullmatch(content):
             level = 1 if "=" in content else 2
             headings[index - len(paragraph)] = (level, " ".join(" ".join(paragraph).split()), bool(containers))
-        elif content and not THEMATIC_BREAK.fullmatch(content) and (paragraph or not content.startswith("    ")):
+        elif THEMATIC_BREAK.fullmatch(content):
+            breaks.add(index)
+        elif content and (paragraph or not content.startswith("    ")):
             paragraph.append(content)
             continue
         paragraph.clear()
-    return code, headings
+    return code, headings, breaks, items
 
 
 def extract_markdown_bullets(
@@ -149,7 +154,7 @@ def extract_markdown_bullets(
     """Whitespace-folded `- ` bullets. With `errors`, report syntax that could hide rule text."""
     bullets: list[list[str]] = []
     attached = False
-    code, headings = scan_blocks(lines)
+    code, headings, breaks, items = scan_blocks(lines)
     for index, line in enumerate(lines):
         number = first_line + index
         text = line.strip()
@@ -161,14 +166,14 @@ def extract_markdown_bullets(
             if text and errors is not None and (bullets or headings[index][2]):
                 errors.append(f"{label}:{number}: heading inside rule list")
             attached = False
-        elif THEMATIC_BREAK.fullmatch(line.rstrip(" \t").expandtabs(4)):
+        elif index in breaks:
             attached = False
             if errors is not None:
                 errors.append(f"{label}:{number}: unsupported list syntax (thematic break): {text!r}")
         elif line.startswith("- ") and text != "-":
             bullets.append([text[2:]])
             attached = True
-        elif LIST_ITEM.match(line):
+        elif index in items or (errors is not None and LIST_ITEM.match(line)):
             attached = False
             if errors is not None:
                 errors.append(f"{label}:{number}: unsupported list syntax (use `- ` at column 0): {text!r}")
@@ -191,7 +196,7 @@ def extract_section_bullets(
     """
     wanted = heading(heading_text)
     assert wanted is not None
-    _, headings = scan_blocks(lines)
+    _, headings, _, _ = scan_blocks(lines)
     starts = [i for i, (_, title, _) in headings.items() if title == wanted[1]]
     if len(starts) != 1:
         return None

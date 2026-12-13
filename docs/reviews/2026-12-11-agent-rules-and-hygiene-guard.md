@@ -62,6 +62,10 @@ hard-rules title still counts as a duplicate.
 The review of `d7dce891` added a case where the same rule in both files
 renders as a nested heading. It must fail. A thematic break after an
 ordinary checklist bullet ends it instead of becoming part of its text.
+Review of `c7bb87ed` found that a divider indented four spaces was still
+being copied into the bullet. Count indentation from the list item's
+content column. The checks cover spaces, tabs, an unrelated paragraph
+after the divider and a title whose underline is not a divider.
 Hosted builds and review verdicts are tracked on PR #10 by commit.
 
 ## Normative & Compatibility Impact

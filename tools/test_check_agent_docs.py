@@ -122,9 +122,14 @@ class AgentDocsHygieneTests(unittest.TestCase):
         # Optional checklist extras: none, some or all of them.
         for rules in (RULES_FIXTURE.replace("- Checklist one.\n", ""), RULES_FIXTURE + "- Checklist two.\n"):
             self.assert_docs(AGENTS_FIXTURE, rules, None)
-        for divider in ("---", "***", "___"):
-            agents = AGENTS_FIXTURE.replace("- Checklist one.\n", f"- Checklist one.\n{divider}\n")
+        for divider in ("---", "***", "___", "    ***", "    ___", "\t***"):
+            agents = AGENTS_FIXTURE.replace("- Checklist one.\n", f"- Checklist one.\n{divider}\nUnrelated paragraph.\n")
             self.assert_docs(agents, RULES_FIXTURE, None)
+        self.assert_docs(AGENTS_FIXTURE, RULES_FIXTURE.replace("# Rules", "Rules\n-----"), None)
+        # Four columns beyond the list prefix is paragraph text, even with spaced stars.
+        wrapped = AGENTS_FIXTURE.replace("- Checklist one.", "- Checklist one.\n      * * *\nStill attached.")
+        self.assert_docs(wrapped, RULES_FIXTURE, "missing verbatim")
+        self.assert_docs(wrapped, RULES_FIXTURE.replace("Checklist one.", "Checklist one. * * * Still attached."), None)
         # Outside the strict areas a checklist bullet includes its unindented continuation.
         lazy = AGENTS_FIXTURE.replace("- Checklist two.\n", "- Checklist two,\ncontinued lazily.\n")
         self.assert_docs(lazy, RULES_FIXTURE + "- Checklist two, continued lazily.\n", None)
@@ -256,6 +261,9 @@ class AgentDocsHygieneTests(unittest.TestCase):
             ("- - -\n", unsupported),
             ("  ***\n", unsupported),
             ("  ___\n", unsupported),
+            ("    ***\n", unsupported),
+            ("    ___\n", unsupported),
+            ("\t***\n", unsupported),
             ("### Notes\n", "heading inside rule list"),
             ("lazy continuation.\n", ambiguous),
             ("\n  Second paragraph.\n", ambiguous),
