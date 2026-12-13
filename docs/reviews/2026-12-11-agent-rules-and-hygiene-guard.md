@@ -86,6 +86,9 @@ bullets and heading text.
 At `9c811ea0`, a custom tag after a definition and `===` could hide a
 duplicate heading. With no title to underline, `===` starts a paragraph
 and the tag stays inline. A thematic break still ends the paragraph.
+
+The [review of `eb150ba5`](https://github.com/infinite-research/infinite-fix-engine-cpp/pull/10#pullrequestreview-6319088880) covered the network benchmark and the instruction guard. Both socket benchmarks now wait for logon before timing sends and report a failed send or an expired receive deadline. The guard counts visible rules, not nested list markers or headings created by splitting Unicode separators. An unindented custom tag after a list starts a separate HTML block in the GFM rendering; indenting the tag into the item keeps it inline. The tracked-path check expands sparse directories explicitly rather than trusting a partial listing.
+
 Hosted builds and review verdicts are tracked on PR #10 by commit.
 
 ## Normative & Compatibility Impact

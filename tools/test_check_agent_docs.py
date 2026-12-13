@@ -89,10 +89,10 @@ class AgentDocsHygieneTests(unittest.TestCase):
         self.root = self.make_repo(agents, rules)
         self.assertEqual([], checker.check_repo(self.root))
         hard_rules = checker.extract_section_bullets(
-            agents.splitlines(), checker.HARD_RULES_HEADING, "AGENTS.md", []
+            checker.split_lines(agents), checker.HARD_RULES_HEADING, "AGENTS.md", []
         )
         self.assertGreaterEqual(len(set(hard_rules or ())), 5)
-        sticky = checker.extract_markdown_bullets(rules.splitlines())
+        sticky = checker.extract_markdown_bullets(checker.split_lines(rules))
         for rule in sorted(hard_rules or ()):
             kept = "".join(f"- {bullet}\n" for bullet in sorted(set(sticky) - {rule}))
             self.assert_docs(agents, kept, f"missing hard rule from AGENTS.md: {rule}")
@@ -267,6 +267,22 @@ class AgentDocsHygieneTests(unittest.TestCase):
         tagged = AGENTS_FIXTURE.replace("- Checklist two.", '<custom-tag id="x">\n- Checklist two.')
         self.assert_docs(tagged, RULES_FIXTURE, None)
         self.assert_docs(tagged, RULES_FIXTURE + "- Checklist two.\n", "missing verbatim")
+        indented_tagged = AGENTS_FIXTURE.replace("- Checklist two.", '  <custom-tag id="x">\n- Checklist two.')
+        self.assert_docs(
+            indented_tagged,
+            RULES_FIXTURE.replace("- Checklist one.\n", "") + "- Checklist two.\n",
+            None,
+        )
+        # Exact outside custom tag after list starts an HTML block (only one heading in Pandoc GFM),
+        # while a properly indented inline custom tag stays in the list paragraph and exposes a duplicate.
+        outside_tag = AGENTS_FIXTURE + f"\n- Example.\n<custom-tag>\n{heading}\n- Additional rule.\n"
+        self.assert_docs(outside_tag, RULES_FIXTURE, None)
+        self.assert_docs(outside_tag, RULES_FIXTURE + "- Additional rule.\n", "missing verbatim")
+        for indented_tag in (
+            AGENTS_FIXTURE + f"\n- Example.\n  <custom-tag>\n  {heading}\n  - Additional rule.\n",
+            AGENTS_FIXTURE + f"\n- Example.\n  <custom-tag>\n{heading}\n- Additional rule.\n",
+        ):
+            self.assert_docs(indented_tag, RULES_FIXTURE, SECTION_ERROR)
 
     def test_fenced_code_is_rejected_in_rule_text(self) -> None:
         self.root = self.make_repo()
@@ -316,7 +332,7 @@ class AgentDocsHygieneTests(unittest.TestCase):
                        RULES_FIXTURE.replace("Hard rule one.", payload))
             errors = checker.check_repo(self.root)
             for label, source in (("AGENTS.md", AGENTS_FIXTURE), (".omp/RULES.md", RULES_FIXTURE)):
-                line = source.splitlines().index("- Hard rule one.") + 1
+                line = checker.split_lines(source).index("- Hard rule one.") + 1
                 self.assertTrue(any(f"{label}:{line}: link reference definition" in e for e in errors), errors)
             self.assertTrue(any(SECTION_ERROR in e for e in errors), errors)
         for payload in (
@@ -366,6 +382,164 @@ class AgentDocsHygieneTests(unittest.TestCase):
             RULES_FIXTURE,
             unsupported,
         )
+        # Directly nested markers (including `- - [ref]: /url`) and indented-code payloads are rejected.
+        for payload in (
+            "- [ref]: /url",
+            "- Nested rule.",
+            "* Nested rule.",
+            "+ Nested rule.",
+            "1. Nested rule.",
+            "2) Nested rule.",
+            "  - Nested rule.",
+            "   - Nested rule.",
+            "\t- Nested rule.",
+            "-\tNested rule.",
+            "-",
+        ):
+            write_docs(
+                self.root,
+                AGENTS_FIXTURE.replace("Hard rule one.", payload),
+                RULES_FIXTURE.replace("Hard rule one.", payload),
+            )
+            errors = checker.check_repo(self.root)
+            for label, source in (("AGENTS.md", AGENTS_FIXTURE), (".omp/RULES.md", RULES_FIXTURE)):
+                line = checker.split_lines(source).index("- Hard rule one.") + 1
+                self.assertTrue(any(f"{label}:{line}: {unsupported}" in e for e in errors), (payload, errors))
+            self.assertTrue(any(SECTION_ERROR in e for e in errors), (payload, errors))
+        self.assertEqual([], checker.extract_markdown_bullets(["- - [ref]: /url", "- - Nested rule."]))
+        for payload in (
+            "    Indented code rule.",
+            "  \tIndented code rule.",
+            "\t\tIndented code rule.",
+            "\t  Indented code rule.",
+            "    [ref]: /url",
+            "    - Indented dash.",
+        ):
+            write_docs(
+                self.root,
+                AGENTS_FIXTURE.replace("Hard rule one.", payload),
+                RULES_FIXTURE.replace("Hard rule one.", payload),
+            )
+            errors = checker.check_repo(self.root)
+            for label, source in (("AGENTS.md", AGENTS_FIXTURE), (".omp/RULES.md", RULES_FIXTURE)):
+                line = checker.split_lines(source).index("- Hard rule one.") + 1
+                self.assertTrue(
+                    any(f"{label}:{line}: indented code is not allowed in rule text" in e for e in errors),
+                    (payload, errors),
+                )
+            self.assertTrue(any(SECTION_ERROR in e for e in errors), (payload, errors))
+        self.assert_docs(
+            AGENTS_FIXTURE + "\n-     Checklist code.\n",
+            RULES_FIXTURE + "- Checklist code.\n",
+            "missing verbatim",
+        )
+        # Positive controls: punctuation that is not a nested marker and 1-4 expanded padding spaces.
+        for payload in (
+            "-flag rule.",
+            "*emphasized* rule.",
+            "+1 rule.",
+            "1.5x rule.",
+            "1234567890. ten digits.",
+            " Two-space padding.",
+            "   Four-space padding.",
+            "\tSpace-tab padding.",
+            "\t Space-tab-space padding.",
+        ):
+            self.assert_docs(
+                AGENTS_FIXTURE.replace("Hard rule one.", payload),
+                RULES_FIXTURE.replace("Hard rule one.", payload),
+                None,
+            )
+        # Wrapped lines must meet the marker's expanded content column in strict areas.
+        base_wrap = "- Hard rule two,\n  wrapped.\n"
+        for under_indented in (
+            "- Hard rule two,\n wrapped.\n",
+            "-  Hard rule two,\n  wrapped.\n",
+            "-   Hard rule two,\n  wrapped.\n",
+            "-   Hard rule two,\n   wrapped.\n",
+            "- \tHard rule two,\n  wrapped.\n",
+            "- \tHard rule two,\n   wrapped.\n",
+            "-    Hard rule two,\n    wrapped.\n",
+            "-    Hard rule two,\n\twrapped.\n",
+        ):
+            self.assert_docs(AGENTS_FIXTURE.replace(base_wrap, under_indented), RULES_FIXTURE, ambiguous)
+            self.assert_docs(AGENTS_FIXTURE, RULES_FIXTURE.replace(base_wrap, under_indented), ambiguous)
+        for valid_wrap in (
+            "- Hard rule two,\n  wrapped.\n",
+            "- Hard rule two,\n\twrapped.\n",
+            "- Hard rule two,\n      wrapped.\n",
+            "-  Hard rule two,\n   wrapped.\n",
+            "-   Hard rule two,\n    wrapped.\n",
+            "-   Hard rule two,\n\twrapped.\n",
+            "- \tHard rule two,\n    wrapped.\n",
+            "- \tHard rule two,\n\twrapped.\n",
+            "-    Hard rule two,\n     wrapped.\n",
+            "-    Hard rule two,\n\t wrapped.\n",
+        ):
+            self.assert_docs(
+                AGENTS_FIXTURE.replace(base_wrap, valid_wrap),
+                RULES_FIXTURE.replace(base_wrap, valid_wrap),
+                None,
+            )
+
+    def test_markdown_line_endings_use_only_cr_lf_crlf(self) -> None:
+        self.assertEqual([], checker.split_lines(""))
+        self.assertEqual([""], checker.split_lines("\n"))
+        self.assertEqual([""], checker.split_lines("\r\n"))
+        self.assertEqual([""], checker.split_lines("\r"))
+        self.assertEqual(["a", "b", "c"], checker.split_lines("a\r\nb\rc\n"))
+        self.assertEqual(["a", ""], checker.split_lines("a\n\n"))
+        self.assertEqual(["a\u2028b\u2029c\x85d\x0be\x0cf"], checker.split_lines("a\u2028b\u2029c\x85d\x0be\x0cf\n"))
+        self.root = self.make_repo()
+        heading = checker.HARD_RULES_HEADING
+        # Positive controls: LF, CRLF, CR, and mixed CR/LF/CRLF are valid Markdown line endings.
+        for newline in ("\n", "\r\n", "\r"):
+            self.assert_docs(
+                AGENTS_FIXTURE.replace("\n", newline),
+                RULES_FIXTURE.replace("\n", newline),
+                None,
+            )
+        mixed_agents = AGENTS_FIXTURE.replace("\n", "\r\n", 4).replace("\n", "\r", 4)
+        mixed_rules = RULES_FIXTURE.replace("\n", "\r", 2).replace("\n", "\r\n", 2)
+        self.assert_docs(mixed_agents, mixed_rules, None)
+        # Negative controls: Unicode line separators (U+2028, U+2029, NEL, VT, FF) are not Markdown newlines.
+        for sep in ("\u2028", "\u2029", "\x85", "\x0b", "\x0c"):
+            self.assert_docs(AGENTS_FIXTURE + f"\nText{sep}{heading}\n", RULES_FIXTURE, None)
+            self.assert_docs(AGENTS_FIXTURE + f"\nInfinite RFQ Hard Rules{sep}---\n", RULES_FIXTURE, None)
+            self.assert_docs(AGENTS_FIXTURE + f"\n<custom-tag>\n{sep}\n{heading}\n", RULES_FIXTURE, None)
+            self.assert_docs(
+                AGENTS_FIXTURE.replace(f"\n{heading}", f"{sep}{heading}"),
+                RULES_FIXTURE,
+                SECTION_ERROR,
+            )
+            self.assert_docs(
+                AGENTS_FIXTURE.replace(heading, f"## Infinite RFQ{sep}Hard Rules"),
+                RULES_FIXTURE,
+                SECTION_ERROR,
+            )
+            self.assert_docs(
+                AGENTS_FIXTURE.replace(heading, f"{heading}{sep}##"),
+                RULES_FIXTURE,
+                SECTION_ERROR,
+            )
+            self.assert_docs(
+                AGENTS_FIXTURE.replace(
+                    "- Hard rule one.\n- Hard rule two,\n  wrapped.\n",
+                    f"- Hard rule one.{sep}- Hard rule two, wrapped.\n",
+                ),
+                RULES_FIXTURE,
+                SECTION_ERROR,
+            )
+            self.assert_docs(
+                AGENTS_FIXTURE.replace(heading, f"```\nexample\n```{sep}still-open\n{heading}"),
+                RULES_FIXTURE,
+                SECTION_ERROR,
+            )
+            self.assert_docs(
+                AGENTS_FIXTURE.replace("- Hard rule five.\n", f"- Hard rule five.\n{sep}\n"),
+                RULES_FIXTURE,
+                "must directly continue a bullet",
+            )
 
     def test_reads_are_bounded_regular_utf8_files(self) -> None:
         self.root = self.make_repo()
@@ -387,6 +561,20 @@ class AgentDocsHygieneTests(unittest.TestCase):
         self.assertEqual([".omp/RULES.md must exist as a regular file"], checker.check_repo(self.root))
         (self.root / ".omp/RULES.md").symlink_to(self.root / "AGENTS.md")
         self.assertEqual([".omp/RULES.md must exist as a regular file"], checker.check_repo(self.root))
+
+    def test_sparse_directory_must_be_readable_before_claiming_clean(self) -> None:
+        root = self.make_repo()
+        track(root, "hidden/.env.local", "visible/doc")
+        git("-C", str(root), "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
+        tree = subprocess.check_output(["git", "rev-parse", "HEAD:hidden"], cwd=root, env=checker.git_env(), text=True).strip()
+        git("-C", str(root), "sparse-checkout", "set", "--cone", "--sparse-index", "visible")
+        self.assertEqual(checker.tracked_env_files(root), ["hidden/.env.local"])
+        (root / ".git/objects" / tree[:2] / tree[2:]).unlink()
+        self.assertIn("cannot verify tracked .env files via git", checker.check_repo(root)[0])
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ, {checker.ALLOW_SKIP_ENV: "1"}), contextlib.redirect_stderr(stderr):
+            self.assertEqual(checker.check_repo(root), [])
+        self.assertIn("SKIPPED", stderr.getvalue())
 
     def test_git_guard_fails_closed_unless_skip_is_opted_in(self) -> None:
         plain = self.base / "plain"

@@ -49,7 +49,8 @@ GIT_OVERRIDE_ENV = frozenset(
 ATX_HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+|$)(.*)")
 LIST_ITEM = re.compile(r"[ \t]*(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$)")
 # A marker followed by 1-4 spaces of padding; otherwise content starts one column after it.
-LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|([0-9]{1,9})[.)])(?: {1,4}(?=\S)| |$)")
+LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|([0-9]{1,9})[.)])(?: {1,4}(?=[^ \t])| |$)")
+LINE_BREAK = re.compile(r"\r\n|\r|\n")
 FENCE_START = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")
 FENCE_END = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*")
 SETEXT_UNDERLINE = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
@@ -84,12 +85,22 @@ def git_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k not in GIT_OVERRIDE_ENV}
 
 
+def split_lines(text: str) -> list[str]:
+    """Split Markdown lines on CR, LF, or CRLF only (CommonMark §2.2)."""
+    if not text:
+        return []
+    lines = LINE_BREAK.split(text)
+    if not lines[-1]:
+        lines.pop()
+    return lines
+
+
 def heading(line: str) -> tuple[int, str] | None:
     """(level, normalized text) of a CommonMark ATX heading, else None."""
     match = ATX_HEADING.match(line)
     if match is None:
         return None
-    words = match.group(2).split()
+    words = re.findall(r"[^ \t]+", match.group(2))
     if words and not words[-1].strip("#"):
         words.pop()  # closing sequence
     return len(match.group(1)), " ".join(words)
@@ -131,7 +142,7 @@ def after_definitions(text: str) -> int:
     return start
 
 
-def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, str, bool]], set[int]]:
+def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, str, bool]], dict[int, int]]:
     """Collect non-rule blocks, headings (level, title, nested) and list items.
 
     List items and quotes own their fences. Only an open paragraph can
@@ -141,7 +152,7 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
     blocks: dict[int, str] = {}
     headings: dict[int, tuple[int, str, bool]] = {}
     html_end: tuple[str, ...] | None = None
-    items: set[int] = set()
+    items: dict[int, int] = {}
     containers: list[int] = []  # relative list indentation, or zero for a quote
     fence = ""
     paragraph: list[str] = []
@@ -158,6 +169,7 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
             elif not indent and (quote := re.match(r" {0,3}> ?", content)):
                 content = content[quote.end():]
             else:
+                # Outside a container, a complete custom tag closes it and opens a type-7 HTML block.
                 if paragraph and content and not (
                     heading(content) or LIST_MARKER.match(content) or FENCE_START.match(content)
                     or THEMATIC_BREAK.fullmatch(content) or re.match(r" {0,3}>", content)
@@ -179,6 +191,8 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
             if closer and closer[1].startswith(fence):
                 fence = ""
             continue
+        opened_items = 0
+        item_indent = 0
         while content and html_end is None and not THEMATIC_BREAK.fullmatch(content):
             if quote := re.match(r" {0,3}> ?", content):
                 blocks[index] = "blockquote"
@@ -188,13 +202,18 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
                 empty = marker.end() == len(content)
                 if paragraph and (empty or (marker[1] and int(marker[1]) != 1)):
                     break
-                items.add(index)
+                opened_items += 1
+                if opened_items == 1 and not containers:
+                    item_indent = marker.end()
                 if not empty or (index + 1 < len(lines) and lines[index + 1].strip(" \t")):
                     containers.append(marker.end() + int(empty))
                 content = content[marker.end():]
             else:
                 break
             paragraph.clear()
+        if opened_items:
+            # 0 marks nested, directly-nested, or empty-marker items rather than a plain top-level bullet.
+            items[index] = item_indent if opened_items == 1 and content else 0
 
         if html_end is None:
             html_end = html_block_end(content, paragraph=bool(paragraph))
@@ -219,7 +238,7 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
             start = after_definitions(text)
             if start < len(text):
                 first = index - len(paragraph) + text.count("\n", 0, start)
-                headings[first] = (level, " ".join(text[start:].split()), bool(containers))
+                headings[first] = (level, " ".join(re.findall(r"[^ \t\n]+", text[start:])), bool(containers))
             elif level == 2 and THEMATIC_BREAK.fullmatch(content):
                 blocks[index] = "unsupported list syntax (thematic break)"
             else:
@@ -231,6 +250,8 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
         elif content and (paragraph or not content.startswith("    ")):
             paragraph.append(content.lstrip(" ") + trailing)
             continue
+        elif content:
+            blocks.setdefault(index, "indented code")
         paragraph.clear()
     return blocks, headings, items
 
@@ -240,29 +261,30 @@ def extract_markdown_bullets(
 ) -> list[str]:
     """Whitespace-folded `- ` bullets. With `errors`, report syntax that could hide rule text."""
     bullets: list[tuple[int, list[str]]] = []
-    attached = False
+    bullet_indent = 0
     blocks, headings, items = scan_blocks(lines)
     for index, line in enumerate(lines):
         number = first_line + index
-        text = line.strip()
+        text = line.strip(" \t")
         if index in blocks:
-            attached = False
+            bullet_indent = 0
             if errors is not None and blocks.get(index - 1) != blocks[index]:
                 errors.append(f"{label}:{number}: {blocks[index]} is not allowed in rule text: {text!r}")
         elif index in headings or not text:
             if text and errors is not None and (bullets or headings[index][2]):
                 errors.append(f"{label}:{number}: heading inside rule list")
-            attached = False
-        elif line.startswith("- ") and text != "-":
+            bullet_indent = 0
+        elif line.startswith("- ") and (indent := items.get(index, 0)) > 0:
             bullets.append((number, [line[2:].lstrip(" \t")]))
-            attached = True
+            bullet_indent = indent
         elif index in items or (errors is not None and LIST_ITEM.match(line)):
-            attached = False
+            bullet_indent = 0
             if errors is not None:
                 errors.append(f"{label}:{number}: unsupported list syntax (use `- ` at column 0): {text!r}")
-        elif attached and (errors is None or line[0] in " \t"):
+        elif bullet_indent and (errors is None or line.expandtabs(4).startswith(" " * bullet_indent)):
             bullets[-1][1].append(line.lstrip(" \t"))
         elif bullets and errors is not None:
+            bullet_indent = 0
             errors.append(
                 f"{label}:{number}: text after rule bullets must directly continue a bullet "
                 f"on an indented line: {text!r}"
@@ -273,7 +295,7 @@ def extract_markdown_bullets(
             if errors is not None:
                 errors.append(f"{label}:{number}: link reference definition instead of rule text")
             continue
-        result.append(" ".join(" ".join(parts).split()))
+        result.append(" ".join(re.findall(r"[^ \t\n]+", " ".join(parts))))
     return result
 
 
@@ -309,7 +331,7 @@ def read_doc(path: Path, label: str, limit: int, errors: list[str]) -> list[str]
         errors.append(f"{label} exceeds {limit} bytes")
         return None
     try:
-        return raw.decode("utf-8").splitlines()
+        return split_lines(raw.decode("utf-8"))
     except UnicodeDecodeError as exc:
         errors.append(f"{label} is not valid UTF-8 (byte {exc.start})")
         return None
@@ -317,17 +339,32 @@ def read_doc(path: Path, label: str, limit: int, errors: list[str]) -> list[str]
 
 def tracked_env_files(root: Path) -> list[str]:
     """Tracked `.env` / `.env.<suffix>` basenames, excluding the allowed templates."""
-    proc = subprocess.run(
-        ["git", "--git-dir", str(root / ".git"), "--work-tree", str(root), "-C", str(root), "ls-files", "-z"],
-        capture_output=True,
-        env=git_env(),
-    )
-    if proc.returncode:
-        raise OSError(os.fsdecode(proc.stderr).strip() or f"git exited {proc.returncode}")
-    paths = (os.fsdecode(p) for p in proc.stdout.split(b"\0") if p)
+    command = ["git", "--git-dir", str(root / ".git"), "--work-tree", str(root), "-C", str(root)]
+    env = dict(git_env(), GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1")
+
+    def listed(*args: str) -> list[bytes]:
+        proc = subprocess.run([*command, *args, "-z"], capture_output=True, env=env)
+        if proc.returncode:
+            raise OSError(os.fsdecode(proc.stderr).strip() or f"git exited {proc.returncode}")
+        return proc.stdout.split(b"\0")
+
+    def paths():
+        # Default ls-files can omit an unreadable sparse tree and still exit zero.
+        for entry in listed("ls-files", "--stage", "--sparse"):
+            if not entry:
+                continue
+            metadata, prefix = entry.split(b"\t", 1)
+            if metadata.startswith(b"040000 "):
+                children = listed("ls-tree", "-r", "--name-only", metadata.split()[1].decode("ascii"))
+                for child in children:
+                    if child:
+                        yield os.fsdecode(prefix + child)
+            else:
+                yield os.fsdecode(prefix)
+
     return [
         p
-        for p in paths
+        for p in paths()
         if (name := p.rsplit("/", 1)[-1]) not in ALLOWED_ENV_TEMPLATES
         and (name == ".env" or name.startswith(".env."))
     ]
