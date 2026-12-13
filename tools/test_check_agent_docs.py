@@ -130,9 +130,11 @@ class AgentDocsHygieneTests(unittest.TestCase):
         wrapped = AGENTS_FIXTURE.replace("- Checklist one.", "- Checklist one.\n      * * *\nStill attached.")
         self.assert_docs(wrapped, RULES_FIXTURE, "missing verbatim")
         self.assert_docs(wrapped, RULES_FIXTURE.replace("Checklist one.", "Checklist one. * * * Still attached."), None)
-        for quote in ("> Note.", "  > Note.\n  > More.", "> - Note."):
-            self.assert_docs(AGENTS_FIXTURE.replace("- Checklist one.", "- Checklist one.\n" + quote),
-                             RULES_FIXTURE, None)
+        for quote in ("> Note.", "> Note.\ncontinued.", "  > Note.\n  > More.", "> - Note."):
+            quoted = AGENTS_FIXTURE.replace("- Checklist one.", "- Checklist one.\n" + quote)
+            self.assert_docs(quoted, RULES_FIXTURE, None)
+        self.assert_docs(AGENTS_FIXTURE.replace("- Checklist one.", "- Checklist one.\n> - Note."),
+                         RULES_FIXTURE + "- Note.\n", "missing verbatim")
         # Outside the strict areas a checklist bullet includes its unindented continuation.
         lazy = AGENTS_FIXTURE.replace("- Checklist two.\n", "- Checklist two,\ncontinued lazily.\n")
         self.assert_docs(lazy, RULES_FIXTURE + "- Checklist two, continued lazily.\n", None)
@@ -214,7 +216,7 @@ class AgentDocsHygieneTests(unittest.TestCase):
         self.root = self.make_repo()
         for start, end in (
             ("<!--", "-->"), ("<pre>", "</PRE>"), ("<script>", "</script>"),
-            ("<?xml", "?>"), ("<!DOCTYPE", ">"), ("<![CDATA[", "]]>"),
+            ("<?xml", "?>"), ("<!DOCTYPE", ">"), ("<!doctype", ">"), ("<![CDATA[", "]]>"),
             ("<div>", ""), ('<custom-tag id="x">', ""),
         ):
             def block(text: str) -> str:
@@ -229,9 +231,15 @@ class AgentDocsHygieneTests(unittest.TestCase):
         self.assert_docs(AGENTS_FIXTURE, "<!--\n" + RULES_FIXTURE + "-->\n", "HTML block")
         self.assert_docs(AGENTS_FIXTURE.replace("- Hard rule one.", "<!--\n- Hard rule one.\n-->"),
                          RULES_FIXTURE, "HTML block")
-        for prefix in ("- <!--\n  Example.\n", "> <pre>\n> Example.\n", "```\n<!--\n```\n",
-                       "<custom-tag id=>\n", "<em>Note</em>\n"):
+        for prefix in ("- <!--\n  Example.\n", "> <pre>\n> Example.\n", "```\n<!--\n```\n"):
             self.assert_docs(prefix + AGENTS_FIXTURE, RULES_FIXTURE, None)
+        heading = checker.HARD_RULES_HEADING
+        for inline in ("<custom-tag id=>", "<em>Note</em>"):
+            self.assert_docs(AGENTS_FIXTURE.replace(heading, f"{inline}\n{heading}"), RULES_FIXTURE, None)
+        # Without a list prefix, a complete tag starts a new GFM block until the next blank.
+        tagged = AGENTS_FIXTURE.replace("- Checklist two.", '<custom-tag id="x">\n- Checklist two.')
+        self.assert_docs(tagged, RULES_FIXTURE, None)
+        self.assert_docs(tagged, RULES_FIXTURE + "- Checklist two.\n", "missing verbatim")
 
     def test_fenced_code_is_rejected_in_rule_text(self) -> None:
         self.root = self.make_repo()
