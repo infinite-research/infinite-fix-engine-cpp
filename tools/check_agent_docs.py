@@ -222,6 +222,10 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
                 headings[first] = (level, " ".join(text[start:].split()), bool(containers))
             elif level == 2 and THEMATIC_BREAK.fullmatch(content):
                 blocks[index] = "unsupported list syntax (thematic break)"
+            else:
+                # With no title to underline, the marker starts a paragraph.
+                paragraph = [content.lstrip(" ") + trailing]
+                continue
         elif THEMATIC_BREAK.fullmatch(content):
             blocks[index] = "unsupported list syntax (thematic break)"
         elif content and (paragraph or not content.startswith("    ")):

@@ -125,6 +125,8 @@ class AgentDocsHygieneTests(unittest.TestCase):
             AGENTS_FIXTURE + "\n[ref]: <a\\\t\nb>\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE + "\n> [ref]: <a\\\nb\\ \nc>\n> Infinite RFQ Hard Rules\n> ---\n",
             AGENTS_FIXTURE + "\n[a]: /a\n    prose\nInfinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + f"\n[ref]: AGENTS.md\n---\n<custom-tag>\n{heading}\n",
+            AGENTS_FIXTURE + f"\n[ref]: AGENTS.md\n===\n<div>\n{heading}\n",
             AGENTS_FIXTURE.replace(heading, f"  {heading} ##"),
         ):
             self.assert_docs(agents, RULES_FIXTURE, None)
@@ -164,6 +166,8 @@ class AgentDocsHygieneTests(unittest.TestCase):
             AGENTS_FIXTURE + "\n## Intro\n\n  Infinite RFQ   Hard Rules\n===\n",
             AGENTS_FIXTURE + "\nInfinite RFQ\nHard Rules\n---\n",
             AGENTS_FIXTURE + "\n[ref]: /url\nInfinite RFQ Hard Rules\n---\n- Additional rule.\n",
+            AGENTS_FIXTURE + f"\n[ref]: AGENTS.md\n===\n<custom-tag>\n{heading}\n",
+            AGENTS_FIXTURE + f"\n[ref]: AGENTS.md\n--\n<custom-tag>\n{heading}\n",
             AGENTS_FIXTURE + "\n[ref]: /a(b)\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE + "\n[a]: /a\n    [b]: /b\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE + "\n[a]: /a\n\t[b]: /b\nInfinite RFQ Hard Rules\n---\n",

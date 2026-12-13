@@ -83,6 +83,9 @@ At `55a0b473`, trimming an angle destination before reading it changed
 a backslash followed by whitespace into an escaped line break. Preserve
 trailing spaces and tabs until after recognizing definitions in both
 bullets and heading text.
+At `9c811ea0`, a custom tag after a definition and `===` could hide a
+duplicate heading. With no title to underline, `===` starts a paragraph
+and the tag stays inline. A thematic break still ends the paragraph.
 Hosted builds and review verdicts are tracked on PR #10 by commit.
 
 ## Normative & Compatibility Impact
