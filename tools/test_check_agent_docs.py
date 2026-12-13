@@ -104,6 +104,11 @@ class AgentDocsHygieneTests(unittest.TestCase):
             with self.subTest(blank=blank):
                 self.assert_docs(AGENTS_FIXTURE.replace("Hard rule five.", blank),
                                  RULES_FIXTURE.replace("Hard rule five.", blank), "at least 5 distinct")
+        for duplicate in ("Hard rule four.\u00a0", "Hard\u00a0rule four.", "Hard rule\u2028four."):
+            with self.subTest(duplicate=duplicate):
+                self.assert_docs(AGENTS_FIXTURE.replace("Hard rule five.", duplicate),
+                                 RULES_FIXTURE.replace("Hard rule five.", duplicate), "at least 5 distinct")
+        self.assert_docs(AGENTS_FIXTURE, RULES_FIXTURE.replace("rule five.", "rule\u00a0five."), None)
         sixth = "- A sixth rule,\n  continued.\n"
         self.assert_docs(AGENTS_FIXTURE.replace(HARD_RULES, HARD_RULES + sixth),
                          RULES_FIXTURE + "- A sixth rule, continued.\n", None)

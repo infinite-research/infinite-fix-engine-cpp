@@ -295,7 +295,8 @@ def extract_markdown_bullets(
             if errors is not None:
                 errors.append(f"{label}:{number}: link reference definition instead of rule text")
             continue
-        result.append(" ".join(re.findall(r"[^ \t\n]+", " ".join(parts))))
+        # Fold whitespace for identity only after resolving Markdown block boundaries.
+        result.append(" ".join(" ".join(parts).split()))
     return result
 
 
