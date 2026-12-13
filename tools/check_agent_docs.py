@@ -50,7 +50,8 @@ ATX_HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+|$)(.*)")
 LIST_ITEM = re.compile(r"[ \t]*(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$)")
 # A marker followed by 1-4 spaces of padding; otherwise content starts one column after it.
 LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|([0-9]{1,9})[.)])(?: {1,4}(?=\S)| |$)")
-FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+FENCE_START = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")
+FENCE_END = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*")
 SETEXT_UNDERLINE = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
 THEMATIC_BREAK = re.compile(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})")
 # CommonMark §4.6: block tags interrupt a paragraph, other complete tags do not.
@@ -129,7 +130,7 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
                 content = content[quote.end():]
             else:
                 if paragraph and content and not (
-                    heading(content) or LIST_MARKER.match(content) or FENCE.match(content)
+                    heading(content) or LIST_MARKER.match(content) or FENCE_START.match(content)
                     or THEMATIC_BREAK.fullmatch(content) or re.match(r" {0,3}>", content)
                     or html_block_end(content, paragraph=False) is not None
                 ):
@@ -145,8 +146,8 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
             continue
         if fence:
             blocks[index] = "fenced code"
-            closer = FENCE.fullmatch(content)
-            if closer and closer[1].startswith(fence) and not closer[2]:
+            closer = FENCE_END.fullmatch(content)
+            if closer and closer[1].startswith(fence):
                 fence = ""
             continue
         while content and html_end is None and not THEMATIC_BREAK.fullmatch(content):
@@ -176,8 +177,7 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
                 html_end = None
             continue
 
-        match = FENCE.fullmatch(content)
-        if match and not (match[1][0] == "`" and "`" in match[2]):
+        if match := FENCE_START.match(content):
             blocks[index] = "fenced code"
             fence = match[1]
         elif title := heading(content):

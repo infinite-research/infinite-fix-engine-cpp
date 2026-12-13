@@ -275,6 +275,12 @@ class AgentDocsHygieneTests(unittest.TestCase):
         self.assert_docs(AGENTS_FIXTURE, truncated, "missing verbatim from AGENTS.md: Hard rule two,")
         self.assert_docs(AGENTS_FIXTURE, truncated, "missing hard rule from AGENTS.md: Hard rule two, wrapped.")
         self.assert_docs(AGENTS_FIXTURE, RULES_FIXTURE + "- Unmatched rule.\n", "missing verbatim")
+        # A backtick in the info string makes this lazy text, not a new fenced block.
+        for underline in ("===", "  ---"):
+            last = "- Hard rule five.\n"
+            appended = f"{last}``` a`b\n{underline}\n- Hard rule six.\n"
+            self.assert_docs(AGENTS_FIXTURE.replace(last, appended), RULES_FIXTURE,
+                             "missing hard rule from AGENTS.md: Hard rule six.")
         # Matching text in both files cannot turn a heading into a rule.
         for underline in ("  ---", "  ==="):
             last = "- Hard rule five.\n"
