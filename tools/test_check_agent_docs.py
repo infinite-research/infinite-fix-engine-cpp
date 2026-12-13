@@ -113,6 +113,9 @@ class AgentDocsHygieneTests(unittest.TestCase):
             AGENTS_FIXTURE.replace("## Later", "   ## Later"),
             AGENTS_FIXTURE.replace("## Later", "# Later"),
             AGENTS_FIXTURE.replace("## Later", "   # Later"),
+            AGENTS_FIXTURE.replace("## Later", "\nLater\n-----"),
+            AGENTS_FIXTURE.replace("## Later", "\nMore\nexamples\n==="),
+            AGENTS_FIXTURE + "\n    Infinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE.replace(heading, f"  {heading} ##"),
         ):
             self.assert_docs(agents, RULES_FIXTURE, None)
@@ -135,13 +138,23 @@ class AgentDocsHygieneTests(unittest.TestCase):
             AGENTS_FIXTURE.replace(HARD_RULES, "No bullets.\n"),
             # Setext headings with the same text repeat the section, single- or multi-line.
             AGENTS_FIXTURE + "\nInfinite RFQ Hard Rules\n-----------------------\n",
-            AGENTS_FIXTURE + "\n  Infinite RFQ   Hard Rules\n===\n",
+            AGENTS_FIXTURE + "\n  Infinite RFQ   Hard Rules\n  ===\n",
+            AGENTS_FIXTURE + "\n## Intro\n\n  Infinite RFQ   Hard Rules\n===\n",
             AGENTS_FIXTURE + "\nInfinite RFQ\nHard Rules\n---\n",
+            AGENTS_FIXTURE + "\n## Examples\n---\nInfinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + "\n- Infinite RFQ Hard Rules\n  ---\n",
+            AGENTS_FIXTURE + f"---\n    ```\n  {heading}\n  ```\n",
+            AGENTS_FIXTURE.replace(HARD_RULES, "Later\n-----\n\n" + HARD_RULES),
             AGENTS_FIXTURE.replace(heading, "Infinite RFQ Hard Rules\n---"),
         ):
             self.assert_docs(agents, RULES_FIXTURE, SECTION_ERROR)
-        # Not setext headings: a lazy list continuation above a thematic break, and a longer paragraph.
-        for extra in ("Infinite RFQ Hard Rules\n---\n", "\nIntro.\nInfinite RFQ Hard Rules\n---\n"):
+        # An unindented === after a list paragraph is lazy text, not its underline.
+        # An unindented --- ends the list with a thematic break.
+        for extra in (
+            "\n  Infinite RFQ   Hard Rules\n===\n",
+            "Infinite RFQ Hard Rules\n---\n",
+            "\nIntro.\nInfinite RFQ Hard Rules\n---\n",
+        ):
             self.assert_docs(AGENTS_FIXTURE + extra, RULES_FIXTURE, None)
 
     def test_fenced_examples_supply_no_headings_or_rules(self) -> None:
@@ -156,10 +169,10 @@ class AgentDocsHygieneTests(unittest.TestCase):
             f"   ```\n{example}  ```   \n",
             f"````\n```\n{example}```\n~~~\n````\n",
             f"~~~\n```\n{example}~~~\n",
-            f"- Example list.\n  ```\n  {heading}\n  ```\n",
-            f"- ```md\n  {heading}\n  ```\n",
-            f"1. ~~~\n   {heading}\n   ~~~\n",
-            f"- Outer\n  - ```\n    {heading}\n  ```\n  {heading}\n  ```\n",
+            f"- Example list.\n  ```\n  {heading}\n  - Example only.\n  ```\n",
+            f"- ```md\n  {heading}\n  - Example only.\n  ```\n",
+            f"1. ~~~\n   {heading}\n   - Example only.\n   ~~~\n",
+            f"- Outer\n  - ```\n    {heading}\n    - Example only.\n  ```\n  {heading}\n  ```\n",
         ):
             self.assert_docs(AGENTS_FIXTURE.replace(checklist, fence + "\n" + checklist), RULES_FIXTURE, None)
             trailing = AGENTS_FIXTURE + "\n## Examples\n\n" + fence

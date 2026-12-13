@@ -52,6 +52,7 @@ LIST_ITEM = re.compile(r"[ \t]*(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$)")
 LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|([0-9]{1,9})[.)])(?: {1,4}(?=\S)| |$)")
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 SETEXT_UNDERLINE = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
+THEMATIC_BREAK = re.compile(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})")
 
 
 def git_env() -> dict[str, str]:
@@ -69,69 +70,77 @@ def heading(line: str) -> tuple[int, str] | None:
     return len(match.group(1)), " ".join(words)
 
 
-def fenced_lines(lines: list[str]) -> set[int]:
-    """Indices of CommonMark fenced code lines, opener and closer included.
+def scan_blocks(lines: list[str]) -> tuple[set[int], dict[int, tuple[int, str, bool]]]:
+    """Collect fenced lines and headings (level, title, nested) by first line.
 
-    A fence opens with 3+ backticks (info without backticks) or tildes, indented 0-3 columns
-    past the open list item's content, and closes on an as-long run of the same character with
-    nothing after it. An unclosed fence runs to the end of the document, or of its list item:
-    a non-blank line indented less than the item's content ends both.
+    List items and quotes own their fences. Only an open paragraph can
+    continue without its container prefix. Underlines belong to that same
+    paragraph, not to text in a list that just ended.
     """
     code: set[int] = set()
-    fence: tuple[str, int] | None = None
-    columns = [0]  # document root, then each open list item's content column
-    paragraph = False
+    headings: dict[int, tuple[int, str, bool]] = {}
+    containers: list[int] = []  # relative list indentation, or zero for a quote
+    fence = ""
+    paragraph: list[str] = []
     for index, raw in enumerate(lines):
-        line = raw.rstrip(" \t").expandtabs(4)
-        if line and not line.startswith(" " * columns[-1]):
-            if paragraph and not (LIST_ITEM.match(line) or heading(line) or FENCE.match(line)):
-                continue
-            while not line.startswith(" " * columns[-1]):
-                columns.pop()
-            fence = None
-            paragraph = False
-        content = line[columns[-1]:]
+        content = raw.rstrip(" \t").expandtabs(4)
+        lazy = False
+        for depth, indent in enumerate(containers):
+            if indent and (not content or content.startswith(" " * indent)):
+                content = content[indent:]
+            elif not indent and (quote := re.match(r" {0,3}> ?", content)):
+                content = content[quote.end():]
+            else:
+                if paragraph and content and not (
+                    heading(content) or LIST_MARKER.match(content) or FENCE.match(content)
+                    or THEMATIC_BREAK.fullmatch(content) or re.match(r" {0,3}>", content)
+                ):
+                    paragraph.append(content)
+                    lazy = True
+                else:
+                    del containers[depth:]
+                    paragraph.clear()
+                    fence = ""
+                break
+        if lazy:
+            continue
         if fence:
             code.add(index)
-            match = FENCE.fullmatch(content)
-            if match and match[1][0] == fence[0] and len(match[1]) >= fence[1] and not match[2]:
-                fence = None
+            closer = FENCE.fullmatch(content)
+            if closer and closer[1].startswith(fence) and not closer[2]:
+                fence = ""
             continue
-        # The first line of an item can open a fence itself. Only a nonempty
-        # item (numbered 1 for ordered lists) can interrupt a paragraph.
-        while marker := LIST_MARKER.match(content):
-            empty = marker.end() == len(content)
-            if paragraph and (empty or (marker[1] and int(marker[1]) != 1)):
+        while content and not THEMATIC_BREAK.fullmatch(content):
+            if quote := re.match(r" {0,3}> ?", content):
+                containers.append(0)
+                content = content[quote.end():]
+            elif marker := LIST_MARKER.match(content):
+                empty = marker.end() == len(content)
+                if paragraph and (empty or (marker[1] and int(marker[1]) != 1)):
+                    break
+                if not empty or (index + 1 < len(lines) and lines[index + 1].strip(" \t")):
+                    containers.append(marker.end() + int(empty))
+                content = content[marker.end():]
+            else:
                 break
-            if not empty or (index + 1 < len(lines) and lines[index + 1].strip(" \t")):
-                columns.append(columns[-1] + marker.end() + int(empty))
-            content = content[marker.end():]
-            paragraph = False
+            paragraph.clear()
+
         match = FENCE.fullmatch(content)
         if match and not (match[1][0] == "`" and "`" in match[2]):
             code.add(index)
-            fence = (match[1][0], len(match[1]))
-            paragraph = False
-        else:
-            paragraph = bool(content) and not heading(content) and not (
-                paragraph and SETEXT_UNDERLINE.fullmatch(content)
-            )
-    return code
-
-
-def setext_headings(lines: list[str], code: set[int]) -> list[str]:
-    """Normalized text of setext headings: the paragraph lines directly above a `=`/`-` underline."""
-    texts: list[str] = []
-    paragraph: list[str] = []
-    for index, line in enumerate(lines):
-        if index in code or not line.strip() or heading(line):
-            paragraph = []
-        elif paragraph and SETEXT_UNDERLINE.fullmatch(line):
-            texts.append(" ".join(" ".join(paragraph).split()))
-            paragraph = []
-        else:
-            paragraph.append(line)
-    return texts
+            fence = match[1]
+        elif title := heading(content):
+            # The instruction format accepts a bare ATX boundary indented
+            # up to three spaces, including immediately after the rule list.
+            headings[index] = (*title, heading(raw) is None)
+        elif paragraph and SETEXT_UNDERLINE.fullmatch(content):
+            level = 1 if "=" in content else 2
+            headings[index - len(paragraph)] = (level, " ".join(" ".join(paragraph).split()), bool(containers))
+        elif content and not THEMATIC_BREAK.fullmatch(content) and (paragraph or not content.startswith("    ")):
+            paragraph.append(content)
+            continue
+        paragraph.clear()
+    return code, headings
 
 
 def extract_markdown_bullets(
@@ -140,7 +149,7 @@ def extract_markdown_bullets(
     """Whitespace-folded `- ` bullets. With `errors`, report syntax that could hide rule text."""
     bullets: list[list[str]] = []
     attached = False
-    code = fenced_lines(lines)
+    code, _ = scan_blocks(lines)
     for index, line in enumerate(lines):
         number = first_line + index
         text = line.strip()
@@ -178,13 +187,16 @@ def extract_section_bullets(
     """
     wanted = heading(heading_text)
     assert wanted is not None
-    code = fenced_lines(lines)
-    headings = {i: found for i, line in enumerate(lines) if i not in code and (found := heading(line))}
-    starts = [i for i, found in headings.items() if found[1] == wanted[1]]
-    if len(starts) != 1 or headings[starts[0]] != wanted or wanted[1] in setext_headings(lines, code):
+    _, headings = scan_blocks(lines)
+    starts = [i for i, (_, title, _) in headings.items() if title == wanted[1]]
+    if len(starts) != 1:
         return None
-    end = next((i for i, found in headings.items() if i > starts[0] and found[0] <= wanted[0]), len(lines))
-    return extract_markdown_bullets(lines[starts[0] + 1 : end], label, errors, starts[0] + 2)
+    start = starts[0]
+    if headings[start][2] or heading(lines[start]) != wanted:
+        return None
+    end = next((i for i, (level, _, nested) in headings.items()
+                if i > start and not nested and level <= wanted[0]), len(lines))
+    return extract_markdown_bullets(lines[start + 1 : end], label, errors, start + 2)
 
 
 def read_doc(path: Path, label: str, limit: int, errors: list[str]) -> list[str] | None:

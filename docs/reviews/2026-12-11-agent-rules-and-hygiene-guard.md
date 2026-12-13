@@ -55,6 +55,10 @@ An earlier revision of this record reported that four hypothetical role decision
 Pandoc rendered one hard-rules heading in the real document and two with
 either an ATX or an underlined duplicate. The guard accepted only the first
 document. The tests also cover fenced examples, including nested lists.
+The review of `97583dcc` added controls for thematic breaks and underlined
+section boundaries. A root underline or a bare ATX heading with up to three
+leading spaces ends the section at level 1 or 2. A nested repeat of the
+hard-rules title still counts as a duplicate.
 Hosted builds and review verdicts are tracked on PR #10 by commit.
 
 ## Normative & Compatibility Impact
