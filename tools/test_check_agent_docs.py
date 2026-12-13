@@ -116,6 +116,9 @@ class AgentDocsHygieneTests(unittest.TestCase):
             AGENTS_FIXTURE.replace("## Later", "\nLater\n-----"),
             AGENTS_FIXTURE.replace("## Later", "\nMore\nexamples\n==="),
             AGENTS_FIXTURE + "\n    Infinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + "\nOrdinary prose\n[ref]: /url\nInfinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + "\n[ref]: /url\nOrdinary prose\nInfinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + "\n[ref]: /a(b\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE.replace(heading, f"  {heading} ##"),
         ):
             self.assert_docs(agents, RULES_FIXTURE, None)
@@ -154,6 +157,9 @@ class AgentDocsHygieneTests(unittest.TestCase):
             AGENTS_FIXTURE + "\n  Infinite RFQ   Hard Rules\n  ===\n",
             AGENTS_FIXTURE + "\n## Intro\n\n  Infinite RFQ   Hard Rules\n===\n",
             AGENTS_FIXTURE + "\nInfinite RFQ\nHard Rules\n---\n",
+            AGENTS_FIXTURE + "\n[ref]: /url\nInfinite RFQ Hard Rules\n---\n- Additional rule.\n",
+            AGENTS_FIXTURE + "\n[ref]: /a(b)\nInfinite RFQ Hard Rules\n---\n",
+            AGENTS_FIXTURE + '\n[a]: /a\n[b]: <b b>\n  "caption"\nInfinite RFQ\nHard Rules\n===\n',
             AGENTS_FIXTURE + "\n## Examples\n---\nInfinite RFQ Hard Rules\n---\n",
             AGENTS_FIXTURE + "\n- Infinite RFQ Hard Rules\n  ---\n",
             AGENTS_FIXTURE + f"---\n    ```\n  {heading}\n  ```\n",
@@ -281,6 +287,11 @@ class AgentDocsHygieneTests(unittest.TestCase):
             appended = f"{last}``` a`b\n{underline}\n- Hard rule six.\n"
             self.assert_docs(AGENTS_FIXTURE.replace(last, appended), RULES_FIXTURE,
                              "missing hard rule from AGENTS.md: Hard rule six.")
+        for payload, expected in (("[ref]: /url", "link reference definition"),
+                                  ("[ref]:\n  /url", "link reference definition"),
+                                  ("[ref](/url)", None), ("`[ref]: /url`", None)):
+            self.assert_docs(AGENTS_FIXTURE.replace("Hard rule one.", payload),
+                             RULES_FIXTURE.replace("Hard rule one.", payload), expected)
         # Matching text in both files cannot turn a heading into a rule.
         for underline in ("  ---", "  ==="):
             last = "- Hard rule five.\n"

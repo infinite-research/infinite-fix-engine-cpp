@@ -53,6 +53,14 @@ LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|([0-9]{1,9})[.)])(?: {1,4}(?=\S)| |$)"
 FENCE_START = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")
 FENCE_END = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*")
 SETEXT_UNDERLINE = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
+# Leading link definitions are removed from a paragraph before it becomes
+# a setext heading. A destination or its optional title can start on the next line.
+LINK_DEFINITION = re.compile(
+    r" {0,3}\[(?![ \t\n]*\])(?:\\.|[^\[\]\\]){1,999}\]:[ \t]*(?:\n[ \t]*)?"
+    r"(?:<(?:\\.|[^<>\\\n])*>|(?P<bare>(?!<)[^\x00-\x20\x7f]+))"
+    r'''(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?'''
+    r"[ \t]*(?:\n|\Z)"
+)
 THEMATIC_BREAK = re.compile(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})")
 # CommonMark §4.6: block tags interrupt a paragraph, other complete tags do not.
 HTML_BLOCK_TAG = re.compile(
@@ -104,6 +112,22 @@ def html_block_end(content: str, *, paragraph: bool) -> tuple[str, ...] | None:
     if HTML_BLOCK_TAG.match(opening) or (not paragraph and HTML_TAG_LINE.fullmatch(opening)):
         return ()
     return None
+
+
+def after_definitions(text: str) -> int:
+    """Skip only a paragraph's leading definitions, not ordinary prose."""
+    start = 0
+    while match := LINK_DEFINITION.match(text, start):
+        # Bare destinations require balanced, unescaped parentheses.
+        depth = 0
+        for token in re.findall(r"\\.|[()]", match["bare"] or ""):
+            depth += (token == "(") - (token == ")")
+            if depth < 0:
+                return start
+        if depth:
+            break
+        start = match.end()
+    return start
 
 
 def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, str, bool]], set[int]]:
@@ -186,7 +210,13 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
             headings[index] = (*title, heading(raw) is None)
         elif paragraph and SETEXT_UNDERLINE.fullmatch(content):
             level = 1 if "=" in content else 2
-            headings[index - len(paragraph)] = (level, " ".join(" ".join(paragraph).split()), bool(containers))
+            text = "\n".join(paragraph)
+            start = after_definitions(text)
+            if start < len(text):
+                first = index - len(paragraph) + text.count("\n", 0, start)
+                headings[first] = (level, " ".join(text[start:].split()), bool(containers))
+            elif level == 2 and THEMATIC_BREAK.fullmatch(content):
+                blocks[index] = "unsupported list syntax (thematic break)"
         elif THEMATIC_BREAK.fullmatch(content):
             blocks[index] = "unsupported list syntax (thematic break)"
         elif content and (paragraph or not content.startswith("    ")):
@@ -228,7 +258,14 @@ def extract_markdown_bullets(
                 f"{label}:{number}: text after rule bullets must directly continue a bullet "
                 f"on an indented line: {text!r}"
             )
-    return [" ".join(" ".join(parts).split()) for parts in bullets]
+    result = []
+    for parts in bullets:
+        if parts[0].lstrip().startswith("[") and after_definitions("\n".join(parts)):
+            if errors is not None:
+                errors.append(f"{label}: link reference definition instead of rule text")
+            continue
+        result.append(" ".join(" ".join(parts).split()))
+    return result
 
 
 def extract_section_bullets(

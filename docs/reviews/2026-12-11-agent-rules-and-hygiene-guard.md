@@ -70,6 +70,10 @@ The review of `f01674d6` identified two more boundaries. HTML blocks,
 including comments, cannot supply a heading or a checklist bullet.
 They are rejected inside the rule lists. Starting a blockquote ends the
 preceding checklist paragraph, but plain text can still continue it.
+At `69a1d54a`, a leading link reference definition hid an underlined
+duplicate from the guard. Exclude definitions from the title, but keep
+ordinary prose. A definition alone cannot supply a hard rule or a
+checklist bullet. Inline links and code are still allowed.
 Hosted builds and review verdicts are tracked on PR #10 by commit.
 
 ## Normative & Compatibility Impact
