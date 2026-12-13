@@ -213,7 +213,7 @@ def scan_blocks(lines: list[str]) -> tuple[dict[int, str], dict[int, tuple[int, 
             paragraph.clear()
         if opened_items:
             # 0 marks nested, directly-nested, or empty-marker items rather than a plain top-level bullet.
-            items[index] = item_indent if opened_items == 1 and content else 0
+            items[index] = item_indent if opened_items == 1 and content.strip() else 0
 
         if html_end is None:
             html_end = html_block_end(content, paragraph=bool(paragraph))
@@ -346,6 +346,9 @@ def tracked_env_files(root: Path) -> list[str]:
         proc = subprocess.run([*command, *args, "-z"], capture_output=True, env=env)
         if proc.returncode:
             raise OSError(os.fsdecode(proc.stderr).strip() or f"git exited {proc.returncode}")
+        # Git may expand a sparse index itself and report unreadable trees only on stderr.
+        if proc.stderr or (proc.stdout and not proc.stdout.endswith(b"\0")):
+            raise OSError(f"git {args[0]} returned diagnostics or incomplete paths")
         return proc.stdout.split(b"\0")
 
     def paths():

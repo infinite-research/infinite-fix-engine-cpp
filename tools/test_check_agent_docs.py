@@ -100,6 +100,10 @@ class AgentDocsHygieneTests(unittest.TestCase):
         moved_rule = "- Hard rule two,\n  wrapped.\n"
         moved = AGENTS_FIXTURE.replace(moved_rule, "").replace("## Later\n", "## Later\n" + moved_rule)
         self.assert_docs(moved, RULES_FIXTURE.replace(moved_rule, ""), "at least 5 distinct")
+        for blank in ("\u00a0", "\u2028", "\v", "\f"):
+            with self.subTest(blank=blank):
+                self.assert_docs(AGENTS_FIXTURE.replace("Hard rule five.", blank),
+                                 RULES_FIXTURE.replace("Hard rule five.", blank), "at least 5 distinct")
         sixth = "- A sixth rule,\n  continued.\n"
         self.assert_docs(AGENTS_FIXTURE.replace(HARD_RULES, HARD_RULES + sixth),
                          RULES_FIXTURE + "- A sixth rule, continued.\n", None)
@@ -570,6 +574,8 @@ class AgentDocsHygieneTests(unittest.TestCase):
         git("-C", str(root), "sparse-checkout", "set", "--cone", "--sparse-index", "visible")
         self.assertEqual(checker.tracked_env_files(root), ["hidden/.env.local"])
         (root / ".git/objects" / tree[:2] / tree[2:]).unlink()
+        self.assertIn("cannot verify tracked .env files via git", checker.check_repo(root)[0])
+        (root / ".git/info/sparse-checkout").unlink()
         self.assertIn("cannot verify tracked .env files via git", checker.check_repo(root)[0])
         stderr = io.StringIO()
         with mock.patch.dict(os.environ, {checker.ALLOW_SKIP_ENV: "1"}), contextlib.redirect_stderr(stderr):
