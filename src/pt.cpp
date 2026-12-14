@@ -43,12 +43,16 @@
 #include "fix42/Heartbeat.h"
 #include "fix42/NewOrderSingle.h"
 #include "fix42/QuoteRequest.h"
+#include "scope_guard.hpp"
 
 #include "TestHelper.h"
 #include "catch_amalgamated.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <sstream>
+#include <stdexcept>
+#include <string>
 
 static FIX42::NewOrderSingle makeNewOrderSingle() {
   FIX::ClOrdID clOrdID("ORDERID");
@@ -79,17 +83,28 @@ static FIX42::QuoteRequest makeQuoteRequest() {
 }
 
 TEST_CASE("TypeConversions", "[benchmark]") {
-  BENCHMARK("IntegerToString") { return FIX::IntConvertor::convert(1234); };
-
-  BENCHMARK("StringToInteger") {
-    std::string value("1234");
+  // Catch2 consumes the result, but the compiler can still fold a conversion of a literal.
+  BENCHMARK("IntegerToString") {
+    int value = 1234;
+    Catch::Benchmark::deoptimize_value(value);
     return FIX::IntConvertor::convert(value);
   };
 
-  BENCHMARK("DoubleToString") { return FIX::DoubleConvertor::convert(123.45); };
+  BENCHMARK("StringToInteger") {
+    std::string value("1234");
+    Catch::Benchmark::deoptimize_value(value);
+    return FIX::IntConvertor::convert(value);
+  };
+
+  BENCHMARK("DoubleToString") {
+    double value = 123.45;
+    Catch::Benchmark::deoptimize_value(value);
+    return FIX::DoubleConvertor::convert(value);
+  };
 
   BENCHMARK("StringToDouble") {
     std::string value("123.45");
+    Catch::Benchmark::deoptimize_value(value);
     return FIX::DoubleConvertor::convert(value);
   };
 }
@@ -230,8 +245,9 @@ static std::string makeSocketConfig(
     const std::string &clientCompID) {
   std::ostringstream stream;
   stream << "[DEFAULT]\n"
-         << "SocketConnectHost=localhost\n"
+         << "SocketConnectHost=127.0.0.1\n"
          << "SocketConnectPort=" << port << "\n"
+         << "SocketAcceptAddress=127.0.0.1\n"
          << "SocketAcceptPort=" << port << "\n"
          << "SocketReuseAddress=Y\n"
          << "StartTime=00:00:00\n"
@@ -251,84 +267,72 @@ static std::string makeSocketConfig(
   return stream.str();
 }
 
-// Each network benchmark context connects once and stays connected for all
-// samples. The two contexts use different ports and session IDs so they can
-// coexist during the program's lifetime without a session registry conflict.
-
-struct SocketBenchmarkContext {
-  NetworkBenchmarkApplication application;
-  FIX::MemoryStoreFactory storeFactory;
-  FIX::SessionID sessionID;
-  std::unique_ptr<FIX::SocketAcceptor> acceptor;
-  std::unique_ptr<FIX::SocketInitiator> initiator;
-
-  explicit SocketBenchmarkContext(unsigned short port)
-      : sessionID("FIX.4.2", "CLIENT", "SERVER") {
-    std::istringstream configStream(makeSocketConfig(port, "SERVER", "CLIENT"));
-    FIX::SessionSettings settings(configStream);
-    acceptor = std::make_unique<FIX::SocketAcceptor>(application, storeFactory, settings);
-    acceptor->start();
-    initiator = std::make_unique<FIX::SocketInitiator>(application, storeFactory, settings);
-    initiator->start();
-    FIX::process_sleep(1);
-  }
-
-  ~SocketBenchmarkContext() {
-    initiator->stop();
-    acceptor->stop();
-  }
-};
-
-struct ThreadedSocketBenchmarkContext {
-  NetworkBenchmarkApplication application;
-  FIX::MemoryStoreFactory storeFactory;
-  FIX::SessionID sessionID;
-  std::unique_ptr<FIX::ThreadedSocketAcceptor> acceptor;
-  std::unique_ptr<FIX::ThreadedSocketInitiator> initiator;
-
-  explicit ThreadedSocketBenchmarkContext(unsigned short port)
-      : sessionID("FIX.4.2", "TCLIENT", "TSERVER") {
-    std::istringstream configStream(makeSocketConfig(port, "TSERVER", "TCLIENT"));
-    FIX::SessionSettings settings(configStream);
-    acceptor = std::make_unique<FIX::ThreadedSocketAcceptor>(application, storeFactory, settings);
-    acceptor->start();
-    initiator = std::make_unique<FIX::ThreadedSocketInitiator>(application, storeFactory, settings);
-    initiator->start();
-    FIX::process_sleep(1);
-  }
-
-  ~ThreadedSocketBenchmarkContext() {
-    initiator->stop();
-    acceptor->stop();
-  }
-};
-
-TEST_CASE("Socket", "[benchmark][network]") {
-  static SocketBenchmarkContext context(s_networkBenchmarkPort);
-  FIX42::NewOrderSingle message = makeNewOrderSingle();
-
-  BENCHMARK("SendMessage") {
-    int expected = context.application.received.load(std::memory_order_relaxed) + 1;
-    FIX::Session::sendToTarget(message, context.sessionID);
-    while (context.application.received.load(std::memory_order_relaxed) < expected) {
-      FIX::process_sleep(0.0001);
+template <typename Ready>
+static void waitUntil(Ready ready, std::chrono::steady_clock::duration timeout, const char *failure) {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (!ready()) {
+    if (std::chrono::steady_clock::now() >= deadline) {
+      throw std::runtime_error(failure);
     }
-    return context.application.received.load(std::memory_order_relaxed);
+    FIX::process_sleep(0.0001); // Preserve the benchmark's yield on Windows.
+  }
+}
+
+template <typename Send>
+static int sendAndWait(Send send, const std::atomic<int> &received, std::chrono::steady_clock::duration timeout) {
+  const int expected = received.load(std::memory_order_relaxed) + 1;
+  if (!send()) {
+    throw std::runtime_error("SendMessage: sendToTarget returned false");
+  }
+  waitUntil(
+      [&] { return received.load(std::memory_order_relaxed) >= expected; },
+      timeout,
+      "SendMessage: receive timed out");
+  return received.load(std::memory_order_relaxed);
+}
+
+template <typename Acceptor, typename Initiator>
+static void networkBenchmark(unsigned short port, const std::string &server, const std::string &client) {
+  INFO("FIX.4.2 " << client << " -> " << server << " on 127.0.0.1:" << port);
+  NetworkBenchmarkApplication application;
+  FIX::MemoryStoreFactory storeFactory;
+  std::istringstream configStream(makeSocketConfig(port, server, client));
+  FIX::SessionSettings settings(configStream);
+  Acceptor acceptor(application, storeFactory, settings);
+  acceptor.start();
+  auto stopAcceptor = sg::make_scope_guard([&] { acceptor.stop(true); });
+  Initiator initiator(application, storeFactory, settings);
+  initiator.start();
+  auto stopInitiator = sg::make_scope_guard([&] { initiator.stop(true); });
+
+  constexpr auto timeout = std::chrono::seconds(5);
+  waitUntil([&] { return acceptor.isLoggedOn() && initiator.isLoggedOn(); }, timeout, "FIX logon timed out");
+  FIX::SessionID sessionID("FIX.4.2", client, server);
+  FIX42::NewOrderSingle message = makeNewOrderSingle();
+  // Catch2 rethrows ordinary exceptions from BENCHMARK, failing the test on the first missed delivery.
+  BENCHMARK("SendMessage") {
+    return sendAndWait([&] { return FIX::Session::sendToTarget(message, sessionID); }, application.received, timeout);
   };
 }
 
-TEST_CASE("ThreadedSocket", "[benchmark][network]") {
-  static ThreadedSocketBenchmarkContext context(s_networkBenchmarkPort + 1);
-  FIX42::NewOrderSingle message = makeNewOrderSingle();
+TEST_CASE("Socket", "[benchmark][network]") {
+  networkBenchmark<FIX::SocketAcceptor, FIX::SocketInitiator>(s_networkBenchmarkPort, "SERVER", "CLIENT");
+}
 
-  BENCHMARK("SendMessage") {
-    int expected = context.application.received.load(std::memory_order_relaxed) + 1;
-    FIX::Session::sendToTarget(message, context.sessionID);
-    while (context.application.received.load(std::memory_order_relaxed) < expected) {
-      FIX::process_sleep(0.0001);
-    }
-    return context.application.received.load(std::memory_order_relaxed);
-  };
+TEST_CASE("ThreadedSocket", "[benchmark][network]") {
+  networkBenchmark<FIX::ThreadedSocketAcceptor, FIX::ThreadedSocketInitiator>(
+      static_cast<unsigned short>(s_networkBenchmarkPort + 1),
+      "TSERVER",
+      "TCLIENT");
+}
+
+TEST_CASE("NetworkBenchmarkWaitBounds", "[network-wait-regression]") {
+  std::atomic<int> received{0};
+  constexpr auto expired = std::chrono::seconds(0);
+  REQUIRE_THROWS_WITH(waitUntil([] { return false; }, expired, "FIX logon timed out"), "FIX logon timed out");
+  REQUIRE_THROWS_WITH(sendAndWait([] { return false; }, received, expired), "SendMessage: sendToTarget returned false");
+  REQUIRE_THROWS_WITH(sendAndWait([] { return true; }, received, expired), "SendMessage: receive timed out");
+  REQUIRE(sendAndWait([&] { return ++received == 1; }, received, expired) == 1);
 }
 
 int main(int argc, char **argv) {

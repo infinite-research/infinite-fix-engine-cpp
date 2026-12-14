@@ -19,3 +19,7 @@ jobs:
         clang-format-version: '22'
         check-path: '.'
         exclude-regex: '(catch_amalgamated|pugixml|scope_guard|double-conversion|QuickfixPython|QuickfixRuby|src/C[+][+]/(fix40|fix41|fix42|fix43|fix44|fix50|fix50sp1|fix50sp2|fixt11)/)'
+    - name: Check agent instructions, sticky rules parity, and hygiene
+      run: |
+        python3 tools/check_agent_docs.py
+        python3 -m unittest discover -s tools -p 'test_check_agent_docs.py'
