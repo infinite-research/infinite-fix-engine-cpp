@@ -355,7 +355,8 @@ def read_doc(path: Path, label: str, limit: int, errors: list[str]) -> list[str]
 def tracked_env_files(root: Path) -> list[str]:
     """Tracked `.env` / `.env.<suffix>` basenames, excluding the allowed templates."""
     command = ["git", "--git-dir", str(root / ".git"), "--work-tree", str(root), "-C", str(root)]
-    env = dict(git_env(), GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1")
+    # Deny all Git transports too: Git < 2.45 ignores GIT_NO_LAZY_FETCH.
+    env = dict(git_env(), GIT_ALLOW_PROTOCOL="", GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1")
 
     def listed(*args: str) -> list[bytes]:
         proc = subprocess.run([*command, *args, "-z"], capture_output=True, env=env)

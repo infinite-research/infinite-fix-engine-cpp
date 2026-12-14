@@ -32,6 +32,14 @@
 
 ## Local Verification
 
+### Independent check for the corrective revision
+
+The Formatting Check runs code from the PR. To check this revision separately, extract `tools/check_agent_docs.py` from the previously reviewed commit `79e1309c93dda8c3edcca59f54ed8ff5bc80594d` to a directory outside the candidate checkout. Run `python3 -I -B /path/to/extracted/check_agent_docs.py /path/to/candidate` with Git 2.45 or newer and no skip flag. Compare `AGENTS.md` and `.omp/RULES.md` byte for byte to that same commit and check the candidate’s tracked path names independently. Stop for policy review if either document changed. Record the candidate SHA and results on the PR.
+
+This comparison covers only that revision. A standing, required check independent of PR code would need a trusted workflow or ruleset managed by the repository owner.
+
+### Earlier checks
+
 Results on 2026-12-12, before the fence and setext corrections:
 
 - `python3 tools/check_agent_docs.py`: exit 0

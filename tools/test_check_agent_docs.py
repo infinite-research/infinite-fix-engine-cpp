@@ -7,6 +7,8 @@ import errno
 import io
 import os
 from pathlib import Path
+import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -632,6 +634,117 @@ class AgentDocsHygieneTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {checker.ALLOW_SKIP_ENV: "1"}), contextlib.redirect_stderr(stderr):
             self.assertEqual(checker.check_repo(root), [])
         self.assertIn("SKIPPED", stderr.getvalue())
+
+    def test_tracked_path_git_blocks_transports_and_promisor_fetch(self) -> None:
+        real_git = shutil.which("git")
+        self.assertIsNotNone(real_git)
+        assert real_git is not None
+
+        def write_wrapper(name: str, body: str) -> Path:
+            bin_dir = self.base / name
+            bin_dir.mkdir()
+            wrapper = bin_dir / "git"
+            wrapper.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+            wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
+            return bin_dir
+
+        remote = self.make_repo(name="remote")
+        track(remote, "tracked.txt")
+        git("-C", str(remote), "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "init")
+        remote_uri = remote.as_uri()
+
+        # Positive control: local file:// ls-remote succeeds under hostile ambient env.
+        ambient = {
+            **checker.git_env(),
+            "GIT_ALLOW_PROTOCOL": "file",
+            "GIT_NO_LAZY_FETCH": "0",
+            "GIT_NO_REPLACE_OBJECTS": "0",
+            "LC_ALL": "C",
+        }
+        probe_ok = subprocess.run([real_git, "ls-remote", remote_uri], env=ambient, capture_output=True, text=True)
+        self.assertEqual(0, probe_ok.returncode, probe_ok.stderr)
+        self.assertIn("HEAD", probe_ok.stdout)
+
+        # Wrapper probes file:// ls-remote under the checker's exact Git subprocess policy.
+        clean = self.make_repo(name="clean")
+        track(clean, "tracked.txt")
+        probe_log = self.base / "probe.log"
+        probe_err = self.base / "probe.err"
+        probe_bin = write_wrapper(
+            "probe-bin",
+            '"$PROBE_GIT" ls-remote "$PROBE_REMOTE" >/dev/null 2>>"$PROBE_ERR"\n'
+            "rc=$?\n"
+            'printf \'%s|%s|%s|%s\\n\' "$rc" "${GIT_ALLOW_PROTOCOL-UNSET}" '
+            '"${GIT_NO_LAZY_FETCH-UNSET}" "${GIT_NO_REPLACE_OBJECTS-UNSET}" >>"$PROBE_LOG"\n'
+            'exec "$PROBE_GIT" "$@"\n',
+        )
+        probe_env = {
+            "PATH": f"{probe_bin}{os.pathsep}{os.environ['PATH']}",
+            "GIT_ALLOW_PROTOCOL": "file",
+            "GIT_NO_LAZY_FETCH": "0",
+            "GIT_NO_REPLACE_OBJECTS": "0",
+            "LC_ALL": "C",
+            "PROBE_GIT": real_git,
+            "PROBE_REMOTE": remote_uri,
+            "PROBE_LOG": str(probe_log),
+            "PROBE_ERR": str(probe_err),
+        }
+        with mock.patch.dict(os.environ, probe_env):
+            self.assertEqual([], checker.check_repo(clean))
+        records = probe_log.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(records)
+        for record in records:
+            rc, allow, no_lazy, no_replace = record.split("|")
+            self.assertNotEqual("0", rc, record)
+            self.assertEqual(("", "1", "1"), (allow, no_lazy, no_replace), record)
+        self.assertIn("transport 'file' not allowed", probe_err.read_text(encoding="utf-8"))
+
+        # Missing promisor tree still fails closed offline when Git ignores GIT_NO_LAZY_FETCH (< 2.45).
+        partial = self.make_repo(name="partial")
+        track(partial, "hidden/.env.local", "visible/doc")
+        git("-C", str(partial), "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "init")
+        origin = self.base / "origin.git"
+        subprocess.run([real_git, "clone", "-q", "--bare", str(partial), str(origin)], env=ambient, capture_output=True, check=True)
+        git("-C", str(origin), "config", "uploadpack.allowFilter", "true")
+        tree = subprocess.check_output(
+            [real_git, "-C", str(partial), "rev-parse", "HEAD:hidden"], env=ambient, text=True
+        ).strip()
+        git("-C", str(partial), "sparse-checkout", "set", "--cone", "--sparse-index", "visible")
+        git("-C", str(partial), "remote", "add", "origin", origin.as_uri())
+        git("-C", str(partial), "config", "core.repositoryFormatVersion", "1")
+        git("-C", str(partial), "config", "extensions.partialClone", "origin")
+        git("-C", str(partial), "config", "remote.origin.promisor", "true")
+        (partial / ".git/objects" / tree[:2] / tree[2:]).unlink()
+
+        legacy_bin = write_wrapper("legacy-bin", 'unset GIT_NO_LAZY_FETCH\nexec "$PROBE_GIT" "$@"\n')
+        legacy_env = {
+            "PATH": f"{legacy_bin}{os.pathsep}{os.environ['PATH']}",
+            "GIT_ALLOW_PROTOCOL": "file",
+            "LC_ALL": "C",
+            "PROBE_GIT": real_git,
+        }
+        with mock.patch.dict(os.environ, legacy_env):
+            errors = checker.check_repo(partial)
+        self.assertEqual(1, len(errors), errors)
+        self.assertIn("cannot verify tracked .env files via git", errors[0])
+        self.assertIn("transport 'file' not allowed", errors[0])
+        present = subprocess.run(
+            [real_git, "-C", str(partial), "cat-file", "-e", tree],
+            env={**checker.git_env(), "GIT_ALLOW_PROTOCOL": "", "GIT_NO_LAZY_FETCH": "1"},
+            capture_output=True,
+        )
+        self.assertNotEqual(0, present.returncode)
+
+        # Positive control: without the checker's transport guard, the missing tree lazy-fetches.
+        unguarded = {k: v for k, v in ambient.items() if k != "GIT_NO_LAZY_FETCH"}
+        fetched = subprocess.run(
+            [real_git, "-C", str(partial), "ls-tree", "-r", "--name-only", tree],
+            env=unguarded,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(0, fetched.returncode, fetched.stderr)
+        self.assertEqual(".env.local", fetched.stdout.strip())
 
     def test_git_guard_fails_closed_unless_skip_is_opted_in(self) -> None:
         plain = self.base / "plain"
