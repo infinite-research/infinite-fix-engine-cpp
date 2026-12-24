@@ -118,6 +118,10 @@ function(_irfq_require_no_test_support_symbols archive)
       resetInfiniteFrameAdapterStockNonconformanceSmokeScrubObservations
       stopInfiniteFrameAdapterStockNonconformanceSmokeScrubObservations
       infiniteFrameAdapterStockNonconformanceSmokeScrubObservations
+      resetInfiniteFrameAdapterStockNonconformanceSmokeSha256ScrubObservations
+      stopInfiniteFrameAdapterStockNonconformanceSmokeSha256ScrubObservations
+      infiniteFrameAdapterStockNonconformanceSmokeSha256ScrubObservations
+      verifyInfiniteFrameAdapterStockNonconformanceSmokeSha256ZeroizesStorage
       infiniteFrameAdapterStockNonconformanceSmokePendingPlanRetainsBusinessRejectRefId
       scrubInfiniteFrameAdapterStockNonconformanceSmokePendingBusinessRejectRefId
       resetInfiniteCompleteFrameBeginStringVisits

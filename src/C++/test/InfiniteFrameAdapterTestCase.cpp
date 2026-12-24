@@ -15292,3 +15292,299 @@ TEST_CASE(
   CHECK(counts[3] == counts[2]);
   CHECK(irfq_infinite_destroy_v2(session) == IRFQ_INFINITE_STATUS_OK_V2);
 }
+
+TEST_CASE(
+    "InfiniteFrameAdapterV2 preserves completed Logout reason across subsequent faults",
+    "[infinite][adapter][v2][post-logout-fault]") {
+  const auto config = otherwiseValidUnavailableProfile();
+
+  {
+    auto *preLogout = stockLoggedOnSession(config, 2);
+    REQUIRE(preLogout != nullptr);
+    InboundCall zeroSeq(preLogout, participantFrame('0', 0), 0x89);
+    PlanBuffers buffers;
+    auto result = buffers.response();
+    REQUIRE(irfq_infinite_prepare_v2(preLogout, &zeroSeq.request, &result) == IRFQ_INFINITE_STATUS_READY_V2);
+    REQUIRE(result.action_count >= 1);
+    const auto &lastAction = result.actions[result.action_count - 1];
+    CHECK(lastAction.kind == IRFQ_INFINITE_ACTION_DISCONNECT_V2);
+    CHECK(lastAction.reason_code == IRFQ_INFINITE_REASON_PROTOCOL_V2);
+    CHECK((read64(result.native_state.data + 180) & UINT64_C(8)) == 0);
+    CHECK((read64(result.native_state.data + 180) & UINT64_C(256)) != 0);
+    CHECK(read32(result.native_state.data + 308) == IRFQ_INFINITE_REASON_PROTOCOL_V2);
+    CHECK(irfq_infinite_destroy_v2(preLogout) == IRFQ_INFINITE_STATUS_OK_V2);
+  }
+
+  for (const bool venueInitiated : {false, true}) {
+    CAPTURE(venueInitiated);
+    const auto expectedLogoutReason
+        = venueInitiated ? IRFQ_INFINITE_REASON_VENUE_LOGOUT_V2 : IRFQ_INFINITE_REASON_PEER_LOGOUT_V2;
+    auto *session = stockLoggedOnSession(config, 2);
+    REQUIRE(session != nullptr);
+    std::uint64_t revision = 1;
+    std::int64_t nowNs = INT64_C(1700000000123456001);
+    PlanBuffers buffers;
+
+    if (venueInitiated) {
+      std::vector<std::uint8_t> logoutPayload(32, 0x8a);
+      append32(logoutPayload, IRFQ_INFINITE_REASON_VENUE_LOGOUT_V2);
+      irfq_infinite_prepare_request_v2 adminLogout{};
+      init(adminLogout);
+      adminLogout.kind = IRFQ_INFINITE_PREPARE_RUST_SESSION_CONTROL_V2;
+      adminLogout.stage = IRFQ_INFINITE_STAGE_EVENT_V2;
+      adminLogout.event = IRFQ_INFINITE_EVENT_ADMIN_LOGOUT_V2;
+      adminLogout.expected_epoch = 1;
+      adminLogout.expected_revision = revision;
+      adminLogout.now_tai_ns = nowNs;
+      adminLogout.now_utc_ns = nowNs;
+      adminLogout.payload = {logoutPayload.data(), logoutPayload.size()};
+      REQUIRE(
+          FIX::computeInfiniteFrameAdapterStockNonconformanceSmokeIdentity(
+              session,
+              adminLogout,
+              adminLogout.event_identity_sha256));
+      auto adminResult = buffers.response();
+      REQUIRE(irfq_infinite_prepare_v2(session, &adminLogout, &adminResult) == IRFQ_INFINITE_STATUS_READY_V2);
+      irfq_infinite_apply_committed_request_v2 apply{};
+      init(apply);
+      apply.prepare_id = adminResult.prepare_id;
+      apply.result_revision = adminResult.result_revision;
+      std::copy_n(adminResult.native_state_sha256, 32, apply.native_state_sha256);
+      irfq_infinite_operation_response_v2 applied{};
+      init(applied);
+      REQUIRE(irfq_infinite_apply_committed_v2(session, &apply, &applied) == IRFQ_INFINITE_STATUS_OK_V2);
+      revision = adminResult.result_revision;
+      ++nowNs;
+    }
+
+    InboundCall peerLogout(session, participantFrame('5', 2), 0x8b);
+    peerLogout.request.expected_revision = revision;
+    peerLogout.request.now_tai_ns = nowNs;
+    peerLogout.request.now_utc_ns = nowNs;
+    REQUIRE(
+        FIX::computeInfiniteFrameAdapterStockNonconformanceSmokeIdentity(
+            session,
+            peerLogout.request,
+            peerLogout.request.event_identity_sha256));
+    auto logoutResult = buffers.response();
+    REQUIRE(irfq_infinite_prepare_v2(session, &peerLogout.request, &logoutResult) == IRFQ_INFINITE_STATUS_READY_V2);
+    CHECK((read64(logoutResult.native_state.data + 180) & UINT64_C(8)) != 0);
+    CHECK((read64(logoutResult.native_state.data + 180) & UINT64_C(256)) != 0);
+    CHECK(read32(logoutResult.native_state.data + 308) == expectedLogoutReason);
+    {
+      irfq_infinite_apply_committed_request_v2 apply{};
+      init(apply);
+      apply.prepare_id = logoutResult.prepare_id;
+      apply.result_revision = logoutResult.result_revision;
+      std::copy_n(logoutResult.native_state_sha256, 32, apply.native_state_sha256);
+      irfq_infinite_operation_response_v2 applied{};
+      init(applied);
+      REQUIRE(irfq_infinite_apply_committed_v2(session, &apply, &applied) == IRFQ_INFINITE_STATUS_OK_V2);
+      revision = logoutResult.result_revision;
+      ++nowNs;
+    }
+
+    const auto checkFaultPreservesLogout = [&](const std::string &wire,
+                                               std::uint8_t subjectByte,
+                                               std::uint32_t expectedDispositionReason,
+                                               bool expectDisposition) {
+      InboundCall fault(session, wire, subjectByte);
+      fault.request.expected_revision = revision;
+      fault.request.now_tai_ns = nowNs;
+      fault.request.now_utc_ns = nowNs;
+      REQUIRE(
+          FIX::computeInfiniteFrameAdapterStockNonconformanceSmokeIdentity(
+              session,
+              fault.request,
+              fault.request.event_identity_sha256));
+      auto faultResult = buffers.response();
+      REQUIRE(irfq_infinite_prepare_v2(session, &fault.request, &faultResult) == IRFQ_INFINITE_STATUS_READY_V2);
+      REQUIRE(faultResult.action_count >= 1);
+      if (expectDisposition) {
+        CHECK(faultResult.actions[0].kind == IRFQ_INFINITE_ACTION_INBOUND_PROTOCOL_DISPOSITION_V2);
+        CHECK(faultResult.actions[0].reason_code == expectedDispositionReason);
+      }
+      const auto &lastAction = faultResult.actions[faultResult.action_count - 1];
+      CHECK(lastAction.kind == IRFQ_INFINITE_ACTION_DISCONNECT_V2);
+      CHECK(lastAction.reason_code == expectedLogoutReason);
+      CHECK((read64(faultResult.native_state.data + 180) & UINT64_C(8)) != 0);
+      CHECK((read64(faultResult.native_state.data + 180) & UINT64_C(16)) != 0);
+      CHECK((read64(faultResult.native_state.data + 180) & UINT64_C(256)) != 0);
+      CHECK(read32(faultResult.native_state.data + 192) == 0);
+      CHECK(read32(faultResult.native_state.data + 308) == expectedLogoutReason);
+
+      auto *restored = FIX::createInfiniteFrameAdapterStockNonconformanceSmokeSession(
+          config.data(),
+          config.size(),
+          faultResult.native_state.data,
+          faultResult.native_state.length,
+          1,
+          faultResult.result_revision,
+          0,
+          0);
+      REQUIRE(restored != nullptr);
+      CHECK(irfq_infinite_destroy_v2(restored) == IRFQ_INFINITE_STATUS_OK_V2);
+
+      irfq_infinite_abort_request_v2 abort{};
+      init(abort);
+      abort.prepare_id = faultResult.prepare_id;
+      irfq_infinite_operation_response_v2 aborted{};
+      init(aborted);
+      REQUIRE(irfq_infinite_abort_v2(session, &abort, &aborted) == IRFQ_INFINITE_STATUS_OK_V2);
+    };
+
+    checkFaultPreservesLogout(participantFrame('0', 0), 0x8c, IRFQ_INFINITE_REASON_NONE_V2, false);
+    checkFaultPreservesLogout(participantFrame('0', 1), 0x8d, IRFQ_INFINITE_REASON_PROTOCOL_V2, true);
+    checkFaultPreservesLogout(participantFrame('5', 1), 0x8e, IRFQ_INFINITE_REASON_PROTOCOL_V2, true);
+    checkFaultPreservesLogout(
+        finishFix("35=0\00149=WRONG\00156=VENUE\00134=3\00152=20231114-22:13:20.123456\001369=1\001"),
+        0x8f,
+        IRFQ_INFINITE_REASON_IDENTITY_MISMATCH_V2,
+        true);
+    checkFaultPreservesLogout(
+        finishFix("35=0\00149=PARTICIPANT\00156=VENUE\00134=3\00152=20231114-22:00:00.000000\001369=1\001"),
+        0x90,
+        IRFQ_INFINITE_REASON_LATENCY_V2,
+        true);
+    checkFaultPreservesLogout(participantFrame('5', 3), 0x91, IRFQ_INFINITE_REASON_NONE_V2, true);
+
+    std::vector<std::uint8_t> adminFaultPayload(32, 0x92);
+    append32(adminFaultPayload, IRFQ_INFINITE_REASON_PROTOCOL_V2);
+    irfq_infinite_prepare_request_v2 adminFault{};
+    init(adminFault);
+    adminFault.kind = IRFQ_INFINITE_PREPARE_RUST_SESSION_CONTROL_V2;
+    adminFault.stage = IRFQ_INFINITE_STAGE_EVENT_V2;
+    adminFault.event = IRFQ_INFINITE_EVENT_ADMIN_LOGOUT_V2;
+    adminFault.expected_epoch = 1;
+    adminFault.expected_revision = revision;
+    adminFault.now_tai_ns = nowNs;
+    adminFault.now_utc_ns = nowNs;
+    adminFault.payload = {adminFaultPayload.data(), adminFaultPayload.size()};
+    REQUIRE(
+        FIX::computeInfiniteFrameAdapterStockNonconformanceSmokeIdentity(
+            session,
+            adminFault,
+            adminFault.event_identity_sha256));
+    auto adminFaultResult = buffers.response();
+    REQUIRE(irfq_infinite_prepare_v2(session, &adminFault, &adminFaultResult) == IRFQ_INFINITE_STATUS_READY_V2);
+    CHECK(read32(adminFaultResult.native_state.data + 308) == expectedLogoutReason);
+    REQUIRE(adminFaultResult.action_count == 2);
+    CHECK(adminFaultResult.actions[1].kind == IRFQ_INFINITE_ACTION_DISCONNECT_V2);
+    CHECK(adminFaultResult.actions[1].reason_code == expectedLogoutReason);
+    {
+      irfq_infinite_abort_request_v2 abort{};
+      init(abort);
+      abort.prepare_id = adminFaultResult.prepare_id;
+      irfq_infinite_operation_response_v2 aborted{};
+      init(aborted);
+      REQUIRE(irfq_infinite_abort_v2(session, &abort, &aborted) == IRFQ_INFINITE_STATUS_OK_V2);
+    }
+
+    std::array<std::uint8_t, 32> closePayload{};
+    closePayload.fill(0x93);
+    irfq_infinite_prepare_request_v2 close{};
+    init(close);
+    close.kind = IRFQ_INFINITE_PREPARE_RUST_SESSION_CONTROL_V2;
+    close.stage = IRFQ_INFINITE_STAGE_EVENT_V2;
+    close.event = IRFQ_INFINITE_EVENT_TRANSPORT_CLOSED_V2;
+    close.expected_epoch = 1;
+    close.expected_revision = revision;
+    close.now_tai_ns = nowNs;
+    close.now_utc_ns = nowNs;
+    close.payload = {closePayload.data(), closePayload.size()};
+    REQUIRE(
+        FIX::computeInfiniteFrameAdapterStockNonconformanceSmokeIdentity(session, close, close.event_identity_sha256));
+    auto closed = buffers.response();
+    REQUIRE(irfq_infinite_prepare_v2(session, &close, &closed) == IRFQ_INFINITE_STATUS_READY_V2);
+    CHECK(read64(closed.native_state.data + 180) == 1);
+    CHECK(read32(closed.native_state.data + 308) == IRFQ_INFINITE_REASON_NONE_V2);
+    CHECK(irfq_infinite_destroy_v2(session) == IRFQ_INFINITE_STATUS_OK_V2);
+  }
+
+  {
+    const std::array<std::uint32_t, 8> weeklySchedule{{2, 72000, 2, 82800, 2, 75600, 2, 80000}};
+    const auto weeklyConfig = otherwiseValidUnavailableProfile(2, weeklySchedule);
+    const std::int64_t logonUtc = INT64_C(1699999990000000000);
+    auto *weekly = FIX::createInfiniteFrameAdapterStockNonconformanceSmokeSession(
+        weeklyConfig.data(),
+        weeklyConfig.size(),
+        nullptr,
+        0,
+        1,
+        0,
+        logonUtc,
+        logonUtc);
+    REQUIRE(weekly != nullptr);
+    PlanBuffers buffers;
+    InboundCall logon(
+        weekly,
+        finishFix(
+            "35=A\00149=PARTICIPANT\00156=VENUE\00134=1\00152=20231114-22:13:10.000000\001369=1\001"
+            "98=0\001108=30\0011137=10\0011407=299\0011408=INFINITE-RFQ-1.0.0\001"),
+        0x94);
+    logon.request.expected_revision = 0;
+    logon.request.now_tai_ns = logonUtc;
+    logon.request.now_utc_ns = logonUtc;
+    logon.request.next_original_value = 1;
+    REQUIRE(
+        FIX::computeInfiniteFrameAdapterStockNonconformanceSmokeIdentity(
+            weekly,
+            logon.request,
+            logon.request.event_identity_sha256));
+    auto logonResult = buffers.response();
+    REQUIRE(irfq_infinite_prepare_v2(weekly, &logon.request, &logonResult) == IRFQ_INFINITE_STATUS_READY_V2);
+    irfq_infinite_apply_committed_request_v2 apply{};
+    init(apply);
+    apply.prepare_id = logonResult.prepare_id;
+    apply.result_revision = logonResult.result_revision;
+    std::copy_n(logonResult.native_state_sha256, 32, apply.native_state_sha256);
+    irfq_infinite_operation_response_v2 applied{};
+    init(applied);
+    REQUIRE(irfq_infinite_apply_committed_v2(weekly, &apply, &applied) == IRFQ_INFINITE_STATUS_OK_V2);
+
+    InboundCall peerLogout(
+        weekly,
+        finishFix("35=5\00149=PARTICIPANT\00156=VENUE\00134=2\00152=20231114-22:13:11.000000\001369=1\001"),
+        0x95);
+    peerLogout.request.expected_revision = 1;
+    peerLogout.request.now_tai_ns = logonUtc + INT64_C(1000000000);
+    peerLogout.request.now_utc_ns = logonUtc + INT64_C(1000000000);
+    REQUIRE(
+        FIX::computeInfiniteFrameAdapterStockNonconformanceSmokeIdentity(
+            weekly,
+            peerLogout.request,
+            peerLogout.request.event_identity_sha256));
+    auto logoutResult = buffers.response();
+    REQUIRE(irfq_infinite_prepare_v2(weekly, &peerLogout.request, &logoutResult) == IRFQ_INFINITE_STATUS_READY_V2);
+    CHECK(read32(logoutResult.native_state.data + 308) == IRFQ_INFINITE_REASON_PEER_LOGOUT_V2);
+    init(apply);
+    apply.prepare_id = logoutResult.prepare_id;
+    apply.result_revision = logoutResult.result_revision;
+    std::copy_n(logoutResult.native_state_sha256, 32, apply.native_state_sha256);
+    REQUIRE(irfq_infinite_apply_committed_v2(weekly, &apply, &applied) == IRFQ_INFINITE_STATUS_OK_V2);
+
+    const std::int64_t outsideSessionUtc = INT64_C(1700002810000000000);
+    InboundCall outsideWindow(
+        weekly,
+        finishFix("35=0\00149=PARTICIPANT\00156=VENUE\00134=3\00152=20231114-23:00:10.000000\001369=2\001"),
+        0x96);
+    outsideWindow.request.expected_revision = 2;
+    outsideWindow.request.now_tai_ns = outsideSessionUtc;
+    outsideWindow.request.now_utc_ns = outsideSessionUtc;
+    REQUIRE(
+        FIX::computeInfiniteFrameAdapterStockNonconformanceSmokeIdentity(
+            weekly,
+            outsideWindow.request,
+            outsideWindow.request.event_identity_sha256));
+    auto outsideResult = buffers.response();
+    REQUIRE(irfq_infinite_prepare_v2(weekly, &outsideWindow.request, &outsideResult) == IRFQ_INFINITE_STATUS_READY_V2);
+    REQUIRE(outsideResult.action_count == 2);
+    CHECK(outsideResult.actions[0].kind == IRFQ_INFINITE_ACTION_INBOUND_PROTOCOL_DISPOSITION_V2);
+    CHECK(outsideResult.actions[0].reason_code == IRFQ_INFINITE_REASON_SESSION_TIME_V2);
+    CHECK(outsideResult.actions[1].kind == IRFQ_INFINITE_ACTION_DISCONNECT_V2);
+    CHECK(outsideResult.actions[1].reason_code == IRFQ_INFINITE_REASON_PEER_LOGOUT_V2);
+    CHECK(read32(outsideResult.native_state.data + 308) == IRFQ_INFINITE_REASON_PEER_LOGOUT_V2);
+    CHECK((read64(outsideResult.native_state.data + 180) & UINT64_C(8)) != 0);
+    CHECK(irfq_infinite_destroy_v2(weekly) == IRFQ_INFINITE_STATUS_OK_V2);
+  }
+}

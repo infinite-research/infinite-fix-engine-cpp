@@ -1513,6 +1513,18 @@ irfq_infinite_status_v2 describePlan(
   return publish(response, IRFQ_INFINITE_STATUS_READY_V2);
 }
 
+std::uint32_t preserveCompletedLogoutReason(
+    const std::array<std::uint8_t, IRFQ_INFINITE_NATIVE_STATE_BYTES_V2> &baseState,
+    std::uint32_t candidateReason) noexcept {
+  if ((read64(baseState.data() + 180) & UINT64_C(8)) != 0) {
+    const auto baseReason = read32(baseState.data() + 308);
+    if (baseReason == IRFQ_INFINITE_REASON_PEER_LOGOUT_V2 || baseReason == IRFQ_INFINITE_REASON_VENUE_LOGOUT_V2) {
+      return baseReason;
+    }
+  }
+  return candidateReason;
+}
+
 std::unique_ptr<PendingPlan> adminOutputPlan(
     irfq_infinite_session_v2 &session,
     const irfq_infinite_prepare_request_v2 &request,
@@ -1542,16 +1554,19 @@ std::unique_ptr<PendingPlan> adminOutputPlan(
   write64(plan->state.data() + 96, static_cast<std::uint64_t>(request.now_tai_ns));
   write64(plan->state.data() + 104, static_cast<std::uint64_t>(request.now_utc_ns));
   writeSenderSuccessor(plan->state, output.nextSenderSequence);
+  const auto effectiveDisconnectReason = disconnectReason != IRFQ_INFINITE_REASON_NONE_V2
+                                             ? preserveCompletedLogoutReason(session.state, disconnectReason)
+                                             : IRFQ_INFINITE_REASON_NONE_V2;
   const bool sentLogout = msgType == '5';
   write32(
       plan->state.data() + 192,
-      sentLogout || disconnectReason != IRFQ_INFINITE_REASON_NONE_V2 ? 0 : testRequestCount);
+      sentLogout || effectiveDisconnectReason != IRFQ_INFINITE_REASON_NONE_V2 ? 0 : testRequestCount);
   if (sentLogout) {
     write64(plan->state.data() + 180, read64(plan->state.data() + 180) | UINT64_C(16));
   }
-  if (disconnectReason != IRFQ_INFINITE_REASON_NONE_V2) {
+  if (effectiveDisconnectReason != IRFQ_INFINITE_REASON_NONE_V2) {
     write64(plan->state.data() + 180, read64(plan->state.data() + 180) | UINT64_C(256));
-    write32(plan->state.data() + 308, disconnectReason);
+    write32(plan->state.data() + 308, effectiveDisconnectReason);
   }
   plan->output.assign(wire.begin(), wire.end());
   irfq_infinite_declarative_action_v2 action{};
@@ -1567,10 +1582,10 @@ std::unique_ptr<PendingPlan> adminOutputPlan(
   const auto wireDigest = wireSha.finish();
   std::copy(wireDigest.begin(), wireDigest.end(), action.binding_sha256);
   plan->actions.push_back(action);
-  if (disconnectReason != IRFQ_INFINITE_REASON_NONE_V2) {
+  if (effectiveDisconnectReason != IRFQ_INFINITE_REASON_NONE_V2) {
     irfq_infinite_declarative_action_v2 disconnect{};
     disconnect.kind = IRFQ_INFINITE_ACTION_DISCONNECT_V2;
-    disconnect.reason_code = disconnectReason;
+    disconnect.reason_code = effectiveDisconnectReason;
     plan->actions.push_back(disconnect);
   }
   plan->stateDigest = domainDigest(NATIVE_STATE_DOMAIN, plan->state.data(), plan->state.size());
@@ -2590,11 +2605,12 @@ std::unique_ptr<PendingPlan> registeredInboundPlan(
     return plan;
   }
   if (rejectedAttachedSessionWindow) {
+    const auto disconnectReason = preserveCompletedLogoutReason(session.state, IRFQ_INFINITE_REASON_SESSION_TIME_V2);
     appendDisposition(IRFQ_INFINITE_DISPOSITION_DURABLE_NO_CONSUME_V2, IRFQ_INFINITE_REASON_SESSION_TIME_V2);
-    appendDisconnect(IRFQ_INFINITE_REASON_SESSION_TIME_V2);
+    appendDisconnect(disconnectReason);
     write64(plan->state.data() + 180, read64(plan->state.data() + 180) | UINT64_C(256));
     write32(plan->state.data() + 192, 0);
-    write32(plan->state.data() + 308, IRFQ_INFINITE_REASON_SESSION_TIME_V2);
+    write32(plan->state.data() + 308, disconnectReason);
     plan->stateDigest = domainDigest(NATIVE_STATE_DOMAIN, plan->state.data(), plan->state.size());
     return plan;
   }
@@ -2865,10 +2881,11 @@ std::unique_ptr<PendingPlan> registeredInboundPlan(
     appendOutputs();
     const auto sentLogout
         = std::find(inbound.outputMsgTypes.begin(), inbound.outputMsgTypes.end(), "5") != inbound.outputMsgTypes.end();
-    const auto terminalReason = !inbound.identified || (inbound.identityMatches && inbound.timeMatches)
-                                    ? IRFQ_INFINITE_REASON_PROTOCOL_V2
-                                : !inbound.identityMatches ? IRFQ_INFINITE_REASON_IDENTITY_MISMATCH_V2
-                                                           : IRFQ_INFINITE_REASON_LATENCY_V2;
+    const auto terminalReason = preserveCompletedLogoutReason(
+        session.state,
+        !inbound.identified || (inbound.identityMatches && inbound.timeMatches) ? IRFQ_INFINITE_REASON_PROTOCOL_V2
+        : !inbound.identityMatches ? IRFQ_INFINITE_REASON_IDENTITY_MISMATCH_V2
+                                   : IRFQ_INFINITE_REASON_LATENCY_V2);
     write64(
         plan->state.data() + 180,
         read64(plan->state.data() + 180) | UINT64_C(256) | (heldAttached && sentLogout ? UINT64_C(16) : UINT64_C(0)));
@@ -2970,12 +2987,13 @@ std::unique_ptr<PendingPlan> registeredInboundPlan(
       const auto sentLogout = std::find(inbound.outputMsgTypes.begin(), inbound.outputMsgTypes.end(), "5")
                               != inbound.outputMsgTypes.end();
       const auto logoutFlags = heldAttached && sentLogout ? UINT64_C(16) : UINT64_C(0);
+      const auto disconnectReason = preserveCompletedLogoutReason(session.state, IRFQ_INFINITE_REASON_PROTOCOL_V2);
       write64(plan->state.data() + 180, read64(plan->state.data() + 180) | UINT64_C(256) | logoutFlags);
       write32(plan->state.data() + 192, 0);
-      write32(plan->state.data() + 308, IRFQ_INFINITE_REASON_PROTOCOL_V2);
+      write32(plan->state.data() + 308, disconnectReason);
       irfq_infinite_declarative_action_v2 disconnect{};
       disconnect.kind = IRFQ_INFINITE_ACTION_DISCONNECT_V2;
-      disconnect.reason_code = IRFQ_INFINITE_REASON_PROTOCOL_V2;
+      disconnect.reason_code = disconnectReason;
       plan->actions.push_back(disconnect);
     }
     plan->stateDigest = domainDigest(NATIVE_STATE_DOMAIN, plan->state.data(), plan->state.size());
@@ -3105,11 +3123,12 @@ std::unique_ptr<PendingPlan> registeredInboundPlan(
     const auto logoutFlags
         = heldAttached ? (sentLogout ? UINT64_C(16) : UINT64_C(0)) | (orderlyLogout ? UINT64_C(8) : UINT64_C(0))
                        : UINT64_C(0);
-    const auto disconnectReason = !inbound.identityMatches ? IRFQ_INFINITE_REASON_IDENTITY_MISMATCH_V2
-                                  : !inbound.timeMatches   ? IRFQ_INFINITE_REASON_LATENCY_V2
-                                  : orderlyLogout          ? (baseSentLogout ? IRFQ_INFINITE_REASON_VENUE_LOGOUT_V2
-                                                                             : IRFQ_INFINITE_REASON_PEER_LOGOUT_V2)
-                                                           : IRFQ_INFINITE_REASON_PROTOCOL_V2;
+    const auto disconnectReason = preserveCompletedLogoutReason(
+        session.state,
+        !inbound.identityMatches ? IRFQ_INFINITE_REASON_IDENTITY_MISMATCH_V2
+        : !inbound.timeMatches   ? IRFQ_INFINITE_REASON_LATENCY_V2
+        : orderlyLogout ? (baseSentLogout ? IRFQ_INFINITE_REASON_VENUE_LOGOUT_V2 : IRFQ_INFINITE_REASON_PEER_LOGOUT_V2)
+                        : IRFQ_INFINITE_REASON_PROTOCOL_V2);
     write64(plan->state.data() + 180, read64(plan->state.data() + 180) | UINT64_C(256) | logoutFlags);
     write32(plan->state.data() + 192, 0);
     write32(plan->state.data() + 308, disconnectReason);
@@ -4789,10 +4808,13 @@ extern "C" irfq_infinite_status_v2 irfq_infinite_resume_v2(
           const bool orderlyLogout = inbound.msgType == "5" && (sentLogout || baseSentLogout);
           const auto logoutFlags
               = (sentLogout ? UINT64_C(16) : UINT64_C(0)) | (orderlyLogout ? UINT64_C(8) : UINT64_C(0));
-          const auto disconnectReason = orderlyLogout ? (baseSentLogout ? IRFQ_INFINITE_REASON_VENUE_LOGOUT_V2
-                                                                        : IRFQ_INFINITE_REASON_PEER_LOGOUT_V2)
-                                                      : IRFQ_INFINITE_REASON_PROTOCOL_V2;
+          const auto disconnectReason = preserveCompletedLogoutReason(
+              session->state,
+              orderlyLogout
+                  ? (baseSentLogout ? IRFQ_INFINITE_REASON_VENUE_LOGOUT_V2 : IRFQ_INFINITE_REASON_PEER_LOGOUT_V2)
+                  : IRFQ_INFINITE_REASON_PROTOCOL_V2);
           write64(plan.state.data() + 180, read64(plan.state.data() + 180) | UINT64_C(256) | logoutFlags);
+          write32(plan.state.data() + 192, 0);
           write32(plan.state.data() + 308, disconnectReason);
           irfq_infinite_declarative_action_v2 disconnect{};
           disconnect.kind = IRFQ_INFINITE_ACTION_DISCONNECT_V2;
