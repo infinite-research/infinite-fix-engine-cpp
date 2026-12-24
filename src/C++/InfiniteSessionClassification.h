@@ -62,6 +62,7 @@ struct InfiniteHeartbeatPlan {
   std::uint32_t testRequestCount{0};
   bool disconnected{false};
   std::uint64_t maximumWireSize{0};
+  std::uint32_t disconnectReason{0};
 };
 
 enum class InfiniteApplicationRenderMode {

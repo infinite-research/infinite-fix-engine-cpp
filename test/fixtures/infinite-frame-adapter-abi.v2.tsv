@@ -43,6 +43,7 @@ status	DIGEST_MISMATCH	13
 status	INTERNAL_ERROR	14
 status	PROFILE_UNAVAILABLE	15
 status	LIMIT_EXCEEDED	16
+status	PROHIBITED_CREDENTIAL_OR_ENCRYPTION	17
 boolean	NO	0
 boolean	YES	1
 scan	BEGIN_STRING	0
@@ -131,6 +132,9 @@ reason	RESET_REJECTED	6
 reason	HEARTBEAT_TIMEOUT	7
 reason	PROTOCOL	8
 reason	INTEGRITY	9
+reason	PEER_LOGOUT	10
+reason	VENUE_LOGOUT	11
+reason	LOGOUT_TIMEOUT	12
 size	irfq_infinite_input_header_v2	16
 align	irfq_infinite_input_header_v2	8
 offset	irfq_infinite_input_header_v2.structure_size	0

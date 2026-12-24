@@ -38,6 +38,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <new>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -81,17 +82,18 @@ constexpr char INFINITE_DEFAULT_CUSTOM_APPLICATION_VERSION[] = "INFINITE-RFQ-1.0
 constexpr char INFINITE_TRANSPORT_DICTIONARY_ID[] = "INFINITE-FIXT11";
 constexpr char INFINITE_APPLICATION_DICTIONARY_ID[] = "INFINITE-RFQ-1.0.0-EP299";
 constexpr std::size_t INFINITE_TRANSPORT_DICTIONARY_SIZE = 9242;
-constexpr std::size_t INFINITE_APPLICATION_DICTIONARY_SIZE = 79971;
+constexpr std::size_t INFINITE_APPLICATION_DICTIONARY_SIZE = 80027;
 constexpr std::array<std::uint8_t, 32> INFINITE_TRANSPORT_DICTIONARY_SHA256{{
     0x75, 0xec, 0xae, 0x39, 0x57, 0xf5, 0xf5, 0xb0, 0xcc, 0x86, 0x13, 0xac, 0x89, 0x76, 0xbb, 0x33,
     0xdf, 0xe3, 0xe2, 0xed, 0xf0, 0x12, 0xcd, 0xf3, 0x60, 0x87, 0xb3, 0x49, 0xad, 0x5f, 0x85, 0xe5,
 }};
 constexpr std::array<std::uint8_t, 32> INFINITE_APPLICATION_DICTIONARY_SHA256{{
-    0xd9, 0xce, 0x75, 0xd2, 0x06, 0x57, 0x3a, 0x39, 0x1d, 0xbc, 0xb8, 0x3a, 0x61, 0x66, 0x5f, 0x38,
-    0x44, 0x91, 0x6c, 0xfd, 0x63, 0x00, 0x6d, 0x6a, 0xb9, 0x9d, 0x64, 0x5b, 0xac, 0x6d, 0x25, 0x51,
+    0xce, 0xec, 0x6c, 0xa9, 0x8a, 0x3e, 0x38, 0x9a, 0xd4, 0xe5, 0xef, 0xe5, 0x26, 0x13, 0x83, 0x8a,
+    0x14, 0x04, 0xcd, 0xa1, 0x6e, 0x81, 0xed, 0x15, 0xbd, 0xd3, 0xe5, 0x80, 0x4c, 0x0f, 0xc7, 0xfe,
 }};
 
 class DeclaredLimit final : public std::exception {};
+class ProhibitedCredentialOrEncryption final : public std::exception {};
 
 struct Range {
   std::uintptr_t begin{0};
@@ -189,8 +191,55 @@ bool disjoint(const Range &candidate, const std::vector<Range> &ranges) noexcept
   });
 }
 
+void scrubBytes(void *data, std::size_t size) noexcept {
+  auto *byte = static_cast<volatile std::uint8_t *>(data);
+  while (size != 0) {
+    *byte++ = 0;
+    --size;
+  }
+}
+
+#ifdef IRFQ_INFINITE_TEST_SUPPORT
+bool allZeroBytes(const void *data, std::size_t size) noexcept {
+  const auto *bytes = static_cast<const volatile std::uint8_t *>(data);
+  for (std::size_t index = 0; index < size; ++index) {
+    if (bytes[index] != 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+struct Sha256ScrubObservationState {
+  bool enabled{false};
+  std::array<std::uint32_t, 4> counts{};
+};
+
+thread_local Sha256ScrubObservationState sha256ScrubObservation;
+#endif
+
 class Sha256 {
 public:
+  Sha256() noexcept = default;
+  Sha256(const Sha256 &) = delete;
+  Sha256 &operator=(const Sha256 &) = delete;
+
+  ~Sha256() noexcept {
+    scrubBytes(m_block.data(), m_block.size());
+    scrubBytes(m_state.data(), m_state.size() * sizeof(m_state.front()));
+    scrubBytes(&m_bits, sizeof(m_bits));
+    scrubBytes(&m_used, sizeof(m_used));
+#ifdef IRFQ_INFINITE_TEST_SUPPORT
+    if (sha256ScrubObservation.enabled) {
+      ++sha256ScrubObservation.counts[0];
+      const bool clean = allZeroBytes(m_block.data(), m_block.size())
+                         && allZeroBytes(m_state.data(), m_state.size() * sizeof(m_state.front()))
+                         && allZeroBytes(&m_bits, sizeof(m_bits)) && allZeroBytes(&m_used, sizeof(m_used));
+      sha256ScrubObservation.counts[1] += clean ? 1 : 0;
+    }
+#endif
+  }
+
   void update(const std::uint8_t *data, std::size_t length) noexcept {
     m_bits += static_cast<std::uint64_t>(length) * 8;
     while (length != 0) {
@@ -285,6 +334,13 @@ private:
     m_state[5] += f;
     m_state[6] += g;
     m_state[7] += h;
+    scrubBytes(words.data(), words.size() * sizeof(words.front()));
+#ifdef IRFQ_INFINITE_TEST_SUPPORT
+    if (sha256ScrubObservation.enabled) {
+      ++sha256ScrubObservation.counts[2];
+      sha256ScrubObservation.counts[3] += allZeroBytes(words.data(), words.size() * sizeof(words.front())) ? 1 : 0;
+    }
+#endif
   }
 
   std::array<std::uint32_t, 8> m_state{
@@ -875,8 +931,8 @@ bool validNativeState(
       || (flags & SESSION_FLAG_ENABLED) == 0 || !validRangeTriple(gapBegin, gapEnd, gapCursor, gapBegin != 0)
       || !validRangeTriple(recoveryBegin, recoveryEnd, recoveryCursor, recoveryActive) || senderApplicationVersion != 10
       || (targetApplicationVersion != 0 && targetApplicationVersion != 10) || continuation > CONTINUATION_READ_RESULT
-      || blockMode > IRFQ_INFINITE_APPLICATION_BLOCK_SEMANTIC_REPLAY_V2 || reason > IRFQ_INFINITE_REASON_INTEGRITY_V2
-      || recoveryKind > RECOVERY_LOGON_789
+      || blockMode > IRFQ_INFINITE_APPLICATION_BLOCK_SEMANTIC_REPLAY_V2
+      || reason > IRFQ_INFINITE_REASON_LOGOUT_TIMEOUT_V2 || recoveryKind > RECOVERY_LOGON_789
       || testRequestCount > static_cast<std::uint32_t>(std::numeric_limits<int>::max())
       || (profile.scheduleMode == 2 && !scheduledBoundary(profile, creationUtc, boundary))) {
     return false;
@@ -890,7 +946,12 @@ bool validNativeState(
           && (!negotiated || hasReceivedLogout || hasSentLogout || pending || !sentPresent || !receivedPresent))
       || ((hasSentLogon || hasSentLogout || hasSentReset) && !sentPresent)
       || ((hasReceivedLogon || hasReceivedLogout || hasReceivedReset) && !receivedPresent)
-      || (reason != IRFQ_INFINITE_REASON_NONE_V2) != pending) {
+      || (reason != IRFQ_INFINITE_REASON_NONE_V2) != pending
+      || (reason == IRFQ_INFINITE_REASON_PEER_LOGOUT_V2 && !hasReceivedLogout)
+      || (reason == IRFQ_INFINITE_REASON_VENUE_LOGOUT_V2 && !hasSentLogout)
+      || (reason == IRFQ_INFINITE_REASON_LOGOUT_TIMEOUT_V2 && (!hasSentLogout || hasReceivedLogout))
+      || (hasReceivedLogout && reason != IRFQ_INFINITE_REASON_PEER_LOGOUT_V2
+          && reason != IRFQ_INFINITE_REASON_VENUE_LOGOUT_V2)) {
     return false;
   }
   const bool attachedPeerPrefix = recoveryKind == RECOVERY_LOGON_789 && recoveryPhase == RECOVERY_PHASE_PEER_PREFIX
@@ -1008,25 +1069,7 @@ bool validEvent(std::uint32_t event) noexcept {
   return event >= IRFQ_INFINITE_EVENT_INBOUND_FRAME_V2 && event <= IRFQ_INFINITE_EVENT_ADVANCE_PROCESSING_FRONTIER_V2;
 }
 
-void scrubBytes(void *data, std::size_t size) noexcept {
-  auto *byte = static_cast<volatile std::uint8_t *>(data);
-  while (size != 0) {
-    *byte++ = 0;
-    --size;
-  }
-}
-
 #ifdef IRFQ_INFINITE_TEST_SUPPORT
-bool allZeroBytes(const void *data, std::size_t size) noexcept {
-  const auto *bytes = static_cast<const std::uint8_t *>(data);
-  for (std::size_t index = 0; index < size; ++index) {
-    if (bytes[index] != 0) {
-      return false;
-    }
-  }
-  return true;
-}
-
 struct ScrubObservationState {
   bool enabled{false};
   std::array<std::uint32_t, 4> counts{};
@@ -1470,6 +1513,18 @@ irfq_infinite_status_v2 describePlan(
   return publish(response, IRFQ_INFINITE_STATUS_READY_V2);
 }
 
+std::uint32_t preserveCompletedLogoutReason(
+    const std::array<std::uint8_t, IRFQ_INFINITE_NATIVE_STATE_BYTES_V2> &baseState,
+    std::uint32_t candidateReason) noexcept {
+  if ((read64(baseState.data() + 180) & UINT64_C(8)) != 0) {
+    const auto baseReason = read32(baseState.data() + 308);
+    if (baseReason == IRFQ_INFINITE_REASON_PEER_LOGOUT_V2 || baseReason == IRFQ_INFINITE_REASON_VENUE_LOGOUT_V2) {
+      return baseReason;
+    }
+  }
+  return candidateReason;
+}
+
 std::unique_ptr<PendingPlan> adminOutputPlan(
     irfq_infinite_session_v2 &session,
     const irfq_infinite_prepare_request_v2 &request,
@@ -1499,16 +1554,19 @@ std::unique_ptr<PendingPlan> adminOutputPlan(
   write64(plan->state.data() + 96, static_cast<std::uint64_t>(request.now_tai_ns));
   write64(plan->state.data() + 104, static_cast<std::uint64_t>(request.now_utc_ns));
   writeSenderSuccessor(plan->state, output.nextSenderSequence);
+  const auto effectiveDisconnectReason = disconnectReason != IRFQ_INFINITE_REASON_NONE_V2
+                                             ? preserveCompletedLogoutReason(session.state, disconnectReason)
+                                             : IRFQ_INFINITE_REASON_NONE_V2;
   const bool sentLogout = msgType == '5';
   write32(
       plan->state.data() + 192,
-      sentLogout || disconnectReason != IRFQ_INFINITE_REASON_NONE_V2 ? 0 : testRequestCount);
+      sentLogout || effectiveDisconnectReason != IRFQ_INFINITE_REASON_NONE_V2 ? 0 : testRequestCount);
   if (sentLogout) {
     write64(plan->state.data() + 180, read64(plan->state.data() + 180) | UINT64_C(16));
   }
-  if (disconnectReason != IRFQ_INFINITE_REASON_NONE_V2) {
+  if (effectiveDisconnectReason != IRFQ_INFINITE_REASON_NONE_V2) {
     write64(plan->state.data() + 180, read64(plan->state.data() + 180) | UINT64_C(256));
-    write32(plan->state.data() + 308, disconnectReason);
+    write32(plan->state.data() + 308, effectiveDisconnectReason);
   }
   plan->output.assign(wire.begin(), wire.end());
   irfq_infinite_declarative_action_v2 action{};
@@ -1524,10 +1582,10 @@ std::unique_ptr<PendingPlan> adminOutputPlan(
   const auto wireDigest = wireSha.finish();
   std::copy(wireDigest.begin(), wireDigest.end(), action.binding_sha256);
   plan->actions.push_back(action);
-  if (disconnectReason != IRFQ_INFINITE_REASON_NONE_V2) {
+  if (effectiveDisconnectReason != IRFQ_INFINITE_REASON_NONE_V2) {
     irfq_infinite_declarative_action_v2 disconnect{};
     disconnect.kind = IRFQ_INFINITE_ACTION_DISCONNECT_V2;
-    disconnect.reason_code = disconnectReason;
+    disconnect.reason_code = effectiveDisconnectReason;
     plan->actions.push_back(disconnect);
   }
   plan->stateDigest = domainDigest(NATIVE_STATE_DOMAIN, plan->state.data(), plan->state.size());
@@ -1610,9 +1668,6 @@ std::vector<ApplicationUnit> applicationBatch(
 std::unique_ptr<PendingPlan> applicationPlan(
     irfq_infinite_session_v2 &session,
     const irfq_infinite_prepare_request_v2 &request) {
-  if (!attachedForAdmin(session) || read32(session.state.data() + 128) != IRFQ_INFINITE_SEQUENCE_VALUE_V2) {
-    throw std::invalid_argument("Application session state");
-  }
   std::size_t offset = 32;
   const bool original = request.kind == IRFQ_INFINITE_PREPARE_AUTHORIZED_APPLICATION_V2
                         && request.stage == IRFQ_INFINITE_STAGE_EVENT_V2
@@ -1637,6 +1692,15 @@ std::unique_ptr<PendingPlan> applicationPlan(
                             && request.event == IRFQ_INFINITE_EVENT_CONTINUE_READ_RESULT_V2
                             && request.application_block_mode == IRFQ_INFINITE_APPLICATION_BLOCK_NONE_V2
                             && continuation == CONTINUATION_READ_RESULT;
+  const auto sessionFlags = read64(session.state.data() + 180);
+  const auto recoveryKind = read32(session.state.data() + 220);
+  const auto targetApplicationVersion = read32(session.state.data() + 288);
+  const bool detachedDrainAllowed = sessionFlags == SESSION_FLAG_ENABLED && targetApplicationVersion == 0
+                                    && recoveryKind == RECOVERY_NONE && (read || continueApplication || continueRead);
+  if ((!attachedForAdmin(session) && !detachedDrainAllowed)
+      || read32(session.state.data() + 128) != IRFQ_INFINITE_SEQUENCE_VALUE_V2) {
+    throw std::invalid_argument("Application session state");
+  }
   if ((original || replay || read) && continuation != CONTINUATION_NONE) {
     throw std::invalid_argument("Application continuation active");
   }
@@ -1695,14 +1759,19 @@ std::unique_ptr<PendingPlan> applicationPlan(
   rendered.reserve(units.size());
   std::uint64_t maximumSum = 0;
   auto sequence = sender;
+  const auto storedHeartbeat = read32(session.state.data() + 188);
+  const auto renderHeartbeat = storedHeartbeat != 0 ? storedHeartbeat : session.profile.minimumHeartbeat;
+  const auto renderTarget = nonallocatingRecoveryClassificationScratch(
+      read32(session.state.data() + 140),
+      read64(session.state.data() + 144));
   for (const auto &unit : units) {
     auto output = FIX::InfiniteSessionPlanner::application(
         session.profile.beginString,
         session.profile.venueCompId,
         session.profile.participantCompId,
-        read32(session.state.data() + 188),
+        renderHeartbeat,
         sequence,
-        read64(session.state.data() + 144),
+        renderTarget,
         request.now_utc_ns,
         unit.msgType,
         unit.body,
@@ -2210,6 +2279,65 @@ std::unique_ptr<PendingPlan> adminRejectPlan(
       IRFQ_INFINITE_REASON_NONE_V2);
 }
 
+bool hasProhibitedCredentialOrEncryption(const std::uint8_t *bytes, std::size_t length) noexcept {
+  if (bytes == nullptr || length == 0) {
+    return false;
+  }
+  bool prohibitedCredential = false;
+  bool isLogon = false;
+  bool invalidEncryptMethod = false;
+  std::size_t encryptMethodCount = 0;
+  std::size_t position = 0;
+  while (position < length) {
+    std::size_t fieldEnd = position;
+    while (fieldEnd < length && bytes[fieldEnd] != 0x01) {
+      ++fieldEnd;
+    }
+    std::size_t separator = position;
+    while (separator < fieldEnd && bytes[separator] != '=') {
+      ++separator;
+    }
+    if (separator > position && separator < fieldEnd) {
+      bool digits = true;
+      std::uint64_t tag = 0;
+      for (std::size_t cursor = position; cursor < separator; ++cursor) {
+        const auto ch = bytes[cursor];
+        if (ch < '0' || ch > '9') {
+          digits = false;
+          break;
+        }
+        if (tag <= 100000) {
+          tag = tag * 10 + static_cast<std::uint64_t>(ch - '0');
+        }
+      }
+      if (digits) {
+        const auto valueBegin = separator + 1;
+        const auto valueLength = fieldEnd - valueBegin;
+        if (tag == 553 || tag == 554) {
+          prohibitedCredential = true;
+        } else if (tag == 35) {
+          if (valueLength == 1 && bytes[valueBegin] == 'A') {
+            isLogon = true;
+          }
+        } else if (tag == 98) {
+          ++encryptMethodCount;
+          if (valueLength != 1 || bytes[valueBegin] != '0') {
+            invalidEncryptMethod = true;
+          }
+        }
+      }
+      scrubBytes(&tag, sizeof(tag));
+    }
+    position = fieldEnd < length ? fieldEnd + 1 : length;
+  }
+  const bool prohibited = prohibitedCredential || (isLogon && (invalidEncryptMethod || encryptMethodCount > 1));
+  scrubBytes(&prohibitedCredential, sizeof(prohibitedCredential));
+  scrubBytes(&isLogon, sizeof(isLogon));
+  scrubBytes(&invalidEncryptMethod, sizeof(invalidEncryptMethod));
+  scrubBytes(&encryptMethodCount, sizeof(encryptMethodCount));
+  return prohibited;
+}
+
 std::unique_ptr<PendingPlan> registeredInboundPlan(
     irfq_infinite_session_v2 &session,
     const irfq_infinite_prepare_request_v2 &request) {
@@ -2217,9 +2345,12 @@ std::unique_ptr<PendingPlan> registeredInboundPlan(
   const auto sessionFlags = read64(session.state.data() + 180);
   const auto recoveryKind = read32(session.state.data() + 220);
   const auto recoveryPhase = read32(session.state.data() + 224);
+  const auto continuation = read32(session.state.data() + 292);
   const bool recoveryActive = recoveryKind != RECOVERY_NONE;
   const bool detached = sessionFlags == SESSION_FLAG_ENABLED
-                        && (!recoveryActive || read32(session.state.data() + 292) == CONTINUATION_NONE);
+                        && (!recoveryActive ? (continuation != CONTINUATION_APPLICATION_BLOCK
+                                               && continuation != CONTINUATION_READ_RESULT)
+                                            : continuation == CONTINUATION_NONE);
   const auto senderState = read32(session.state.data() + 128);
   const bool senderExhausted = senderState == IRFQ_INFINITE_SEQUENCE_EXHAUSTED_V2;
   const auto senderSequence
@@ -2247,6 +2378,9 @@ std::unique_ptr<PendingPlan> registeredInboundPlan(
           != FIX::InfiniteDeclaredFrameScanResult::Ready
       || complete != frameLength) {
     throw std::invalid_argument("Inbound complete frame");
+  }
+  if (hasProhibitedCredentialOrEncryption(frameBytes, frameLength)) {
+    throw ProhibitedCredentialOrEncryption{};
   }
   const std::string wire(reinterpret_cast<const char *>(frameBytes), frameLength);
   const auto inbound = FIX::InfiniteSessionPlanner::inbound(
@@ -2471,11 +2605,12 @@ std::unique_ptr<PendingPlan> registeredInboundPlan(
     return plan;
   }
   if (rejectedAttachedSessionWindow) {
+    const auto disconnectReason = preserveCompletedLogoutReason(session.state, IRFQ_INFINITE_REASON_SESSION_TIME_V2);
     appendDisposition(IRFQ_INFINITE_DISPOSITION_DURABLE_NO_CONSUME_V2, IRFQ_INFINITE_REASON_SESSION_TIME_V2);
-    appendDisconnect(IRFQ_INFINITE_REASON_SESSION_TIME_V2);
+    appendDisconnect(disconnectReason);
     write64(plan->state.data() + 180, read64(plan->state.data() + 180) | UINT64_C(256));
     write32(plan->state.data() + 192, 0);
-    write32(plan->state.data() + 308, IRFQ_INFINITE_REASON_SESSION_TIME_V2);
+    write32(plan->state.data() + 308, disconnectReason);
     plan->stateDigest = domainDigest(NATIVE_STATE_DOMAIN, plan->state.data(), plan->state.size());
     return plan;
   }
@@ -2746,13 +2881,15 @@ std::unique_ptr<PendingPlan> registeredInboundPlan(
     appendOutputs();
     const auto sentLogout
         = std::find(inbound.outputMsgTypes.begin(), inbound.outputMsgTypes.end(), "5") != inbound.outputMsgTypes.end();
-    const auto terminalReason = !inbound.identified || (inbound.identityMatches && inbound.timeMatches)
-                                    ? IRFQ_INFINITE_REASON_PROTOCOL_V2
-                                : !inbound.identityMatches ? IRFQ_INFINITE_REASON_IDENTITY_MISMATCH_V2
-                                                           : IRFQ_INFINITE_REASON_LATENCY_V2;
+    const auto terminalReason = preserveCompletedLogoutReason(
+        session.state,
+        !inbound.identified || (inbound.identityMatches && inbound.timeMatches) ? IRFQ_INFINITE_REASON_PROTOCOL_V2
+        : !inbound.identityMatches ? IRFQ_INFINITE_REASON_IDENTITY_MISMATCH_V2
+                                   : IRFQ_INFINITE_REASON_LATENCY_V2);
     write64(
         plan->state.data() + 180,
         read64(plan->state.data() + 180) | UINT64_C(256) | (heldAttached && sentLogout ? UINT64_C(16) : UINT64_C(0)));
+    write32(plan->state.data() + 192, 0);
     write32(plan->state.data() + 308, terminalReason);
     irfq_infinite_declarative_action_v2 disconnect{};
     disconnect.kind = IRFQ_INFINITE_ACTION_DISCONNECT_V2;
@@ -2796,7 +2933,7 @@ std::unique_ptr<PendingPlan> registeredInboundPlan(
   if (inbound.sequence > expectedTarget && inbound.identityMatches && inbound.timeMatches && inbound.outputs.size() == 1
       && inbound.outputMsgTypes[0] == "2" && !inbound.disconnected && inbound.msgType != "A"
       && inbound.nextTargetSequence == expectedTarget) {
-    if (inbound.admin) {
+    if (inbound.admin && inbound.msgType != "4") {
       irfq_infinite_declarative_action_v2 queue{};
       queue.kind = IRFQ_INFINITE_ACTION_QUEUE_INSERT_V2;
       if (!copyMessageType(inbound.msgType, queue.msg_type_length, queue.msg_type)) {
@@ -2849,14 +2986,14 @@ std::unique_ptr<PendingPlan> registeredInboundPlan(
     if (inbound.disconnected) {
       const auto sentLogout = std::find(inbound.outputMsgTypes.begin(), inbound.outputMsgTypes.end(), "5")
                               != inbound.outputMsgTypes.end();
-      const auto logoutFlags = heldAttached ? (sentLogout ? UINT64_C(16) : UINT64_C(0))
-                                                  | (inbound.msgType == "5" ? UINT64_C(8) : UINT64_C(0))
-                                            : UINT64_C(0);
+      const auto logoutFlags = heldAttached && sentLogout ? UINT64_C(16) : UINT64_C(0);
+      const auto disconnectReason = preserveCompletedLogoutReason(session.state, IRFQ_INFINITE_REASON_PROTOCOL_V2);
       write64(plan->state.data() + 180, read64(plan->state.data() + 180) | UINT64_C(256) | logoutFlags);
-      write32(plan->state.data() + 308, IRFQ_INFINITE_REASON_PROTOCOL_V2);
+      write32(plan->state.data() + 192, 0);
+      write32(plan->state.data() + 308, disconnectReason);
       irfq_infinite_declarative_action_v2 disconnect{};
       disconnect.kind = IRFQ_INFINITE_ACTION_DISCONNECT_V2;
-      disconnect.reason_code = IRFQ_INFINITE_REASON_PROTOCOL_V2;
+      disconnect.reason_code = disconnectReason;
       plan->actions.push_back(disconnect);
     }
     plan->stateDigest = domainDigest(NATIVE_STATE_DOMAIN, plan->state.data(), plan->state.size());
@@ -2965,9 +3102,16 @@ std::unique_ptr<PendingPlan> registeredInboundPlan(
   disposition.input_offset = 68;
   disposition.input_length = frameLength;
   std::copy_n(request.payload.data, 32, disposition.binding_sha256);
+  const auto sentLogout
+      = std::find(inbound.outputMsgTypes.begin(), inbound.outputMsgTypes.end(), "5") != inbound.outputMsgTypes.end();
+  const bool baseSentLogout = (sessionFlags & UINT64_C(16)) != 0;
+  const bool orderlyLogout = heldAttached && ordinarySuccessor && inbound.identityMatches && inbound.timeMatches
+                             && inbound.dictionaryValid && inbound.msgType == "5" && inbound.disconnected
+                             && (sentLogout || baseSentLogout);
   const auto dispositionReason
       = !inbound.identityMatches ? IRFQ_INFINITE_REASON_IDENTITY_MISMATCH_V2
         : !inbound.timeMatches   ? IRFQ_INFINITE_REASON_LATENCY_V2
+        : orderlyLogout          ? IRFQ_INFINITE_REASON_NONE_V2
         : inbound.disconnected   ? IRFQ_INFINITE_REASON_PROTOCOL_V2
         : std::find(inbound.outputMsgTypes.begin(), inbound.outputMsgTypes.end(), "3") != inbound.outputMsgTypes.end()
             ? IRFQ_INFINITE_REASON_PROTOCOL_V2
@@ -2976,22 +3120,21 @@ std::unique_ptr<PendingPlan> registeredInboundPlan(
   plan->actions.push_back(disposition);
   appendOutputs();
   if (inbound.disconnected || !inbound.identityMatches || !inbound.timeMatches) {
-    const auto sentLogout
-        = std::find(inbound.outputMsgTypes.begin(), inbound.outputMsgTypes.end(), "5") != inbound.outputMsgTypes.end();
-    const auto logoutFlags = heldAttached ? (sentLogout ? UINT64_C(16) : UINT64_C(0))
-                                                | (inbound.msgType == "5" ? UINT64_C(8) : UINT64_C(0))
-                                          : UINT64_C(0);
-    write64(plan->state.data() + 180, read64(plan->state.data() + 180) | UINT64_C(256) | logoutFlags);
-    write32(
-        plan->state.data() + 308,
+    const auto logoutFlags
+        = heldAttached ? (sentLogout ? UINT64_C(16) : UINT64_C(0)) | (orderlyLogout ? UINT64_C(8) : UINT64_C(0))
+                       : UINT64_C(0);
+    const auto disconnectReason = preserveCompletedLogoutReason(
+        session.state,
         !inbound.identityMatches ? IRFQ_INFINITE_REASON_IDENTITY_MISMATCH_V2
         : !inbound.timeMatches   ? IRFQ_INFINITE_REASON_LATENCY_V2
-                                 : IRFQ_INFINITE_REASON_PROTOCOL_V2);
+        : orderlyLogout ? (baseSentLogout ? IRFQ_INFINITE_REASON_VENUE_LOGOUT_V2 : IRFQ_INFINITE_REASON_PEER_LOGOUT_V2)
+                        : IRFQ_INFINITE_REASON_PROTOCOL_V2);
+    write64(plan->state.data() + 180, read64(plan->state.data() + 180) | UINT64_C(256) | logoutFlags);
+    write32(plan->state.data() + 192, 0);
+    write32(plan->state.data() + 308, disconnectReason);
     irfq_infinite_declarative_action_v2 disconnect{};
     disconnect.kind = IRFQ_INFINITE_ACTION_DISCONNECT_V2;
-    disconnect.reason_code = !inbound.identityMatches ? IRFQ_INFINITE_REASON_IDENTITY_MISMATCH_V2
-                             : !inbound.timeMatches   ? IRFQ_INFINITE_REASON_LATENCY_V2
-                                                      : IRFQ_INFINITE_REASON_PROTOCOL_V2;
+    disconnect.reason_code = disconnectReason;
     plan->actions.push_back(disconnect);
   }
   plan->stateDigest = domainDigest(NATIVE_STATE_DOMAIN, plan->state.data(), plan->state.size());
@@ -3010,6 +3153,9 @@ const char *reasonText(std::uint32_t reason) {
       "Heartbeat timeout",
       "Protocol",
       "Integrity"};
+  if (reason == IRFQ_INFINITE_REASON_VENUE_LOGOUT_V2) {
+    return "Venue logout";
+  }
   if (reason == 0 || reason >= std::size(TEXT)) {
     throw std::invalid_argument("Admin reason");
   }
@@ -3102,23 +3248,32 @@ std::unique_ptr<PendingPlan> timerPlan(
     const irfq_infinite_prepare_request_v2 &request) {
   const auto lastSentTai = readI64(session.state.data() + 96);
   const auto lastReceivedTai = readI64(session.state.data() + 112);
-  if (request.payload.length != 32 || lastSentTai <= 0 || lastReceivedTai <= 0) {
+  const auto sessionFlags = read64(session.state.data() + 180);
+  const bool attached = (sessionFlags & UINT64_C(135)) == UINT64_C(135);
+  if (request.payload.length != 32 || !attached || lastSentTai <= 0 || lastReceivedTai <= 0) {
     throw std::invalid_argument("Timer event");
   }
+  const auto senderState = read32(session.state.data() + 128);
+  const bool senderExhausted = senderState == IRFQ_INFINITE_SEQUENCE_EXHAUSTED_V2;
+  const auto senderSequence
+      = nonallocatingRecoveryClassificationScratch(senderState, read64(session.state.data() + 132));
+  const auto targetSequence = nonallocatingRecoveryClassificationScratch(
+      read32(session.state.data() + 140),
+      read64(session.state.data() + 144));
   const auto planTimer = [&](const FIX::TimeRange &sessionTime, const FIX::TimeRange &logonTime, bool nonStop) {
     return FIX::InfiniteSessionPlanner::timer(
         session.profile.beginString,
         session.profile.venueCompId,
         session.profile.participantCompId,
         read32(session.state.data() + 188),
-        read64(session.state.data() + 132),
-        read64(session.state.data() + 144),
+        senderSequence,
+        targetSequence,
         readI64(session.state.data() + 72),
         request.now_tai_ns,
         request.now_utc_ns,
         lastSentTai,
         lastReceivedTai,
-        read64(session.state.data() + 180),
+        sessionFlags,
         read32(session.state.data() + 192),
         session.profile.logonTimeout,
         session.profile.logoutTimeout,
@@ -3146,9 +3301,15 @@ std::unique_ptr<PendingPlan> timerPlan(
       seconds(schedule[7]),
       static_cast<int>(schedule[4] + 1),
       static_cast<int>(schedule[6] + 1));
-  const auto output = planTimer(sessionTime, logonTime, session.profile.scheduleMode == 1);
-  const auto disconnectReason
-      = output.disconnected ? IRFQ_INFINITE_REASON_HEARTBEAT_TIMEOUT_V2 : IRFQ_INFINITE_REASON_NONE_V2;
+  auto output = planTimer(sessionTime, logonTime, session.profile.scheduleMode == 1);
+  if (senderExhausted && !output.output.empty()) {
+    if (output.disconnected) {
+      output.output.clear();
+    } else {
+      throw std::invalid_argument("Timer output with exhausted sender");
+    }
+  }
+  const auto disconnectReason = output.disconnected ? output.disconnectReason : IRFQ_INFINITE_REASON_NONE_V2;
   if (!output.output.empty()) {
     const char msgType = output.output.find("\00135=0\001") != std::string::npos   ? '0'
                          : output.output.find("\00135=1\001") != std::string::npos ? '1'
@@ -3173,7 +3334,8 @@ std::unique_ptr<PendingPlan> timerPlan(
   write64(plan->state.data() + 56, plan->resultRevision);
   write64(plan->state.data() + 80, static_cast<std::uint64_t>(request.now_tai_ns));
   write64(plan->state.data() + 88, static_cast<std::uint64_t>(request.now_utc_ns));
-  write32(plan->state.data() + 192, output.disconnected ? 0 : output.testRequestCount);
+  const bool clearTestRequests = output.disconnected || (sessionFlags & (UINT64_C(16) | UINT64_C(256))) != 0;
+  write32(plan->state.data() + 192, clearTestRequests ? 0 : output.testRequestCount);
   if (output.disconnected) {
     write64(plan->state.data() + 180, read64(plan->state.data() + 180) | UINT64_C(256));
     write32(plan->state.data() + 308, disconnectReason);
@@ -3381,6 +3543,9 @@ std::unique_ptr<PendingPlan> resetFinalPlan(
                != FIX::InfiniteDeclaredFrameScanResult::Ready
         || complete != heldLogonLength) {
       throw std::invalid_argument("Held reset Logon");
+    }
+    if (hasProhibitedCredentialOrEncryption(payload + 96, heldLogonLength)) {
+      throw std::invalid_argument("Held reset Logon prohibited credential");
     }
     const std::string held(reinterpret_cast<const char *>(payload + 96), heldLogonLength);
     const auto inbound = FIX::InfiniteSessionPlanner::inbound(
@@ -3853,6 +4018,37 @@ std::array<std::uint32_t, 4> infiniteFrameAdapterStockNonconformanceSmokeScrubOb
   return scrubObservation.counts;
 }
 
+void resetInfiniteFrameAdapterStockNonconformanceSmokeSha256ScrubObservations() noexcept {
+  sha256ScrubObservation = {true, {}};
+}
+
+void stopInfiniteFrameAdapterStockNonconformanceSmokeSha256ScrubObservations() noexcept {
+  sha256ScrubObservation.enabled = false;
+}
+
+std::array<std::uint32_t, 4> infiniteFrameAdapterStockNonconformanceSmokeSha256ScrubObservations() noexcept {
+  return sha256ScrubObservation.counts;
+}
+
+bool verifyInfiniteFrameAdapterStockNonconformanceSmokeSha256ZeroizesStorage() noexcept {
+  static constexpr const char *MULTI_BLOCK_SECRET
+      = "553=alice\001554=super-secret-credential-payload-0123456789abcdefghijklmnopqrstuvwxyz\001";
+  static constexpr const char *PARTIAL_BLOCK_SECRET = "553=bob\001554=short-secret\001";
+  const auto checkStorage = [](const char *input, bool callFinish) noexcept {
+    alignas(Sha256) std::array<std::uint8_t, sizeof(Sha256)> storage{};
+    auto *sha = ::new (storage.data()) Sha256();
+    sha->update(reinterpret_cast<const std::uint8_t *>(input), std::strlen(input));
+    const bool liveNonZero = !allZeroBytes(storage.data(), storage.size());
+    if (callFinish) {
+      const auto digest = sha->finish();
+      (void)digest;
+    }
+    sha->~Sha256();
+    return liveNonZero && allZeroBytes(storage.data(), storage.size());
+  };
+  return checkStorage(MULTI_BLOCK_SECRET, true) && checkStorage(PARTIAL_BLOCK_SECRET, false);
+}
+
 bool infiniteFrameAdapterStockNonconformanceSmokePendingPlanRetainsBusinessRejectRefId() noexcept {
   return retainsBusinessRejectRefId<PendingPlan>(0);
 }
@@ -4165,6 +4361,8 @@ extern "C" irfq_infinite_status_v2 irfq_infinite_prepare_v2(
       session->terminal = true;
     }
     return status;
+  } catch (const ProhibitedCredentialOrEncryption &) {
+    return publish(response, IRFQ_INFINITE_STATUS_PROHIBITED_CREDENTIAL_OR_ENCRYPTION_V2);
   } catch (const DeclaredLimit &) {
     return publish(response, IRFQ_INFINITE_STATUS_LIMIT_EXCEEDED_V2);
   } catch (const std::invalid_argument &) {
@@ -4317,6 +4515,9 @@ extern "C" irfq_infinite_status_v2 irfq_infinite_resume_v2(
           || complete != row.frame_length) {
         return failPending(IRFQ_INFINITE_STATUS_INVALID_ARGUMENT_V2);
       }
+      if (hasProhibitedCredentialOrEncryption(row.frame.data, row.frame_length)) {
+        return failPending(IRFQ_INFINITE_STATUS_INVALID_ARGUMENT_V2);
+      }
       const std::string wire(reinterpret_cast<const char *>(row.frame.data), row.frame_length);
       const auto inbound = FIX::InfiniteSessionPlanner::inbound(
           session->profile.beginString,
@@ -4340,8 +4541,9 @@ extern "C" irfq_infinite_status_v2 irfq_infinite_resume_v2(
       const std::string declaredType(reinterpret_cast<const char *>(row.msg_type), row.msg_type_length);
       if (!inbound.identified || !inbound.sequenceValid || !inbound.identityMatches || !inbound.timeMatches
           || !inbound.dictionaryValid || !inbound.admin || inbound.application || inbound.resetLogon
-          || inbound.msgType == "A" || inbound.msgType != declaredType || inbound.sequence != row.sequence
-          || inbound.bodyOffset > row.frame_length || inbound.bodyLength > row.frame_length - inbound.bodyOffset) {
+          || inbound.msgType == "A" || inbound.msgType == "4" || inbound.msgType != declaredType
+          || inbound.sequence != row.sequence || inbound.bodyOffset > row.frame_length
+          || inbound.bodyLength > row.frame_length - inbound.bodyOffset) {
         return failPending(IRFQ_INFINITE_STATUS_INVALID_ARGUMENT_V2);
       }
       Sha256 bodySha;
@@ -4462,6 +4664,11 @@ extern "C" irfq_infinite_status_v2 irfq_infinite_resume_v2(
             || complete != request->input_source_bytes.length) {
           return failPending(IRFQ_INFINITE_STATUS_INVALID_ARGUMENT_V2);
         }
+        if (hasProhibitedCredentialOrEncryption(
+                request->input_source_bytes.data,
+                static_cast<std::size_t>(request->input_source_bytes.length))) {
+          return failPending(IRFQ_INFINITE_STATUS_INVALID_ARGUMENT_V2);
+        }
         const std::string wire(
             reinterpret_cast<const char *>(request->input_source_bytes.data),
             request->input_source_bytes.length);
@@ -4486,8 +4693,9 @@ extern "C" irfq_infinite_status_v2 irfq_infinite_resume_v2(
             true);
         if (!inbound.identified || !inbound.sequenceValid || !inbound.identityMatches || !inbound.timeMatches
             || !inbound.dictionaryValid || !inbound.admin || inbound.application || inbound.resetLogon
-            || inbound.msgType != plan.msgType || inbound.msgType == "A" || inbound.sequence != plan.subjectSequence
-            || inbound.bodyOffset != plan.inputOffset || inbound.bodyLength != plan.inputLength) {
+            || inbound.msgType != plan.msgType || inbound.msgType == "A" || inbound.msgType == "4"
+            || inbound.sequence != plan.subjectSequence || inbound.bodyOffset != plan.inputOffset
+            || inbound.bodyLength != plan.inputLength) {
           return failPending(IRFQ_INFINITE_STATUS_INVALID_ARGUMENT_V2);
         }
         irfq_infinite_declarative_action_v2 disposition{};
@@ -4596,13 +4804,21 @@ extern "C" irfq_infinite_status_v2 irfq_infinite_resume_v2(
           write64(plan.state.data() + 180, read64(plan.state.data() + 180) | UINT64_C(16));
         }
         if (request->decision == IRFQ_INFINITE_APPLICATION_DECISION_ALLOW_V2 && inbound.disconnected) {
+          const bool baseSentLogout = (read64(session->state.data() + 180) & UINT64_C(16)) != 0;
+          const bool orderlyLogout = inbound.msgType == "5" && (sentLogout || baseSentLogout);
           const auto logoutFlags
-              = (sentLogout ? UINT64_C(16) : UINT64_C(0)) | (inbound.msgType == "5" ? UINT64_C(8) : UINT64_C(0));
+              = (sentLogout ? UINT64_C(16) : UINT64_C(0)) | (orderlyLogout ? UINT64_C(8) : UINT64_C(0));
+          const auto disconnectReason = preserveCompletedLogoutReason(
+              session->state,
+              orderlyLogout
+                  ? (baseSentLogout ? IRFQ_INFINITE_REASON_VENUE_LOGOUT_V2 : IRFQ_INFINITE_REASON_PEER_LOGOUT_V2)
+                  : IRFQ_INFINITE_REASON_PROTOCOL_V2);
           write64(plan.state.data() + 180, read64(plan.state.data() + 180) | UINT64_C(256) | logoutFlags);
-          write32(plan.state.data() + 308, IRFQ_INFINITE_REASON_PROTOCOL_V2);
+          write32(plan.state.data() + 192, 0);
+          write32(plan.state.data() + 308, disconnectReason);
           irfq_infinite_declarative_action_v2 disconnect{};
           disconnect.kind = IRFQ_INFINITE_ACTION_DISCONNECT_V2;
-          disconnect.reason_code = IRFQ_INFINITE_REASON_PROTOCOL_V2;
+          disconnect.reason_code = disconnectReason;
           plan.actions.push_back(disconnect);
         }
         const auto nextCursor = plan.storeEnd;
