@@ -35,24 +35,44 @@ static const uint8_t governed_profile[]
        0x4e, 0x49, 0x54, 0x45, 0x2d, 0x46, 0x49, 0x58, 0x54, 0x31, 0x31, 0x58, 0x20, 0x75, 0xec, 0xae, 0x39, 0x57, 0xf5,
        0xf5, 0xb0, 0xcc, 0x86, 0x13, 0xac, 0x89, 0x76, 0xbb, 0x33, 0xdf, 0xe3, 0xe2, 0xed, 0xf0, 0x12, 0xcd, 0xf3, 0x60,
        0x87, 0xb3, 0x49, 0xad, 0x5f, 0x85, 0xe5, 0x58, 0x18, 0x49, 0x4e, 0x46, 0x49, 0x4e, 0x49, 0x54, 0x45, 0x2d, 0x52,
-       0x46, 0x51, 0x2d, 0x31, 0x2e, 0x30, 0x2e, 0x30, 0x2d, 0x45, 0x50, 0x32, 0x39, 0x39, 0x58, 0x20, 0xd9, 0xce, 0x75,
-       0xd2, 0x06, 0x57, 0x3a, 0x39, 0x1d, 0xbc, 0xb8, 0x3a, 0x61, 0x66, 0x5f, 0x38, 0x44, 0x91, 0x6c, 0xfd, 0x63, 0x00,
-       0x6d, 0x6a, 0xb9, 0x9d, 0x64, 0x5b, 0xac, 0x6d, 0x25, 0x51};
+       0x46, 0x51, 0x2d, 0x31, 0x2e, 0x30, 0x2e, 0x30, 0x2d, 0x45, 0x50, 0x32, 0x39, 0x39, 0x58, 0x20, 0xce, 0xec, 0x6c,
+       0xa9, 0x8a, 0x3e, 0x38, 0x9a, 0xd4, 0xe5, 0xef, 0xe5, 0x26, 0x13, 0x83, 0x8a, 0x14, 0x04, 0xcd, 0xa1, 0x6e, 0x81,
+       0xed, 0x15, 0xbd, 0xd3, 0xe5, 0x80, 0x4c, 0x0f, 0xc7, 0xfe};
 
 static const uint8_t logon_frame[] = "8=FIXT.1.1\0019=121\00135=A\00149=PARTICIPANT\00156=VENUE\00134=1\001"
                                      "52=20231114-22:13:20.123456\001369=1\00198=0\001108=30\0011137=10\001"
                                      "1407=299\0011408=INFINITE-RFQ-1.0.0\00110=130\001";
 
+static const uint8_t prohibited_credential_frame[]
+    = "8=FIXT.1.1\0019=130\00135=A\00149=PARTICIPANT\00156=VENUE\00134=1\001"
+      "52=20231114-22:13:20.123456\001369=1\00198=0\001108=30\001553=user\0011137=10\001"
+      "1407=299\0011408=INFINITE-RFQ-1.0.0\00110=028\001";
+
 _Static_assert(sizeof(governed_profile) == 257, "governed profile bytes changed");
 _Static_assert(sizeof(logon_frame) - 1 == 145, "governed Logon frame bytes changed");
+_Static_assert(sizeof(prohibited_credential_frame) - 1 == 154, "prohibited credential frame bytes changed");
+_Static_assert(
+    IRFQ_INFINITE_STATUS_PROHIBITED_CREDENTIAL_OR_ENCRYPTION_V2 == UINT32_C(17),
+    "prohibited credential status code changed");
+_Static_assert(IRFQ_INFINITE_REASON_PEER_LOGOUT_V2 == UINT32_C(10), "peer logout reason changed");
+_Static_assert(IRFQ_INFINITE_REASON_VENUE_LOGOUT_V2 == UINT32_C(11), "venue logout reason changed");
+_Static_assert(IRFQ_INFINITE_REASON_LOGOUT_TIMEOUT_V2 == UINT32_C(12), "logout timeout reason changed");
 
 static const uint8_t logon_frame_sha256[32]
     = {0xeb, 0x50, 0x25, 0xc8, 0xbd, 0x35, 0x21, 0xf5, 0x7f, 0x75, 0x64, 0x09, 0x1e, 0xa3, 0x0b, 0x60,
        0x4e, 0x79, 0xc7, 0x68, 0x4c, 0xc0, 0xdf, 0xed, 0x2e, 0x0c, 0x30, 0x50, 0x03, 0xe5, 0x1b, 0x83};
 
+static const uint8_t prohibited_credential_frame_sha256[32]
+    = {0x9c, 0x69, 0xe9, 0xc6, 0xc4, 0x84, 0x16, 0x72, 0x11, 0x74, 0xe7, 0xb9, 0x4d, 0xb3, 0x43, 0x94,
+       0x36, 0x04, 0x65, 0x91, 0x87, 0x48, 0x7b, 0x48, 0x2a, 0x98, 0x79, 0xa5, 0x69, 0x02, 0xea, 0xf8};
+
 static const uint8_t event_identity_sha256[32]
     = {0xcb, 0xb0, 0x95, 0x24, 0xe3, 0x02, 0x41, 0xbc, 0x2f, 0x38, 0xe2, 0xea, 0x67, 0x09, 0x12, 0xe6,
        0x2c, 0x1c, 0x41, 0x0c, 0x31, 0x26, 0x79, 0xdc, 0xa3, 0xb7, 0xde, 0x3b, 0xa0, 0x85, 0x09, 0xf4};
+
+static const uint8_t prohibited_event_identity_sha256[32]
+    = {0xb5, 0xc0, 0xb5, 0xb0, 0x25, 0xf0, 0x36, 0xe5, 0xcc, 0x41, 0x84, 0x63, 0xf5, 0x8b, 0xeb, 0x2c,
+       0xc1, 0xf1, 0xcd, 0xe4, 0x1e, 0x13, 0x54, 0x73, 0x5f, 0xb3, 0xb9, 0x9f, 0x09, 0x05, 0xe3, 0x88};
 static const uint8_t zero_sha256[32];
 
 typedef struct plan_buffers {
@@ -119,6 +139,42 @@ static int run_lifecycle(int apply, irfq_infinite_prepare_id_v2 *observed_prepar
   if (status != IRFQ_INFINITE_STATUS_OK_V2 || create_response.session == NULL || create_response.cache_epoch != 1
       || create_response.cache_revision != 0) {
     return 20 + (int)status;
+  }
+
+  uint8_t prohibited_payload[68 + sizeof(prohibited_credential_frame) - 1];
+  irfq_infinite_prepare_request_v2 prohibited_request;
+  irfq_infinite_prepare_response_v2 prohibited_response;
+  memset(prohibited_payload, 0x53, 32);
+  prohibited_payload[32] = 0;
+  prohibited_payload[33] = 0;
+  prohibited_payload[34] = 0;
+  prohibited_payload[35] = (uint8_t)(sizeof(prohibited_credential_frame) - 1);
+  memcpy(prohibited_payload + 36, prohibited_credential_frame_sha256, sizeof(prohibited_credential_frame_sha256));
+  memcpy(prohibited_payload + 68, prohibited_credential_frame, sizeof(prohibited_credential_frame) - 1);
+  initialize_input(&prohibited_request.header, (uint32_t)sizeof(prohibited_request));
+  prohibited_request.kind = IRFQ_INFINITE_PREPARE_REGISTERED_INBOUND_V2;
+  prohibited_request.stage = IRFQ_INFINITE_STAGE_HEAD_V2;
+  prohibited_request.event = IRFQ_INFINITE_EVENT_INBOUND_FRAME_V2;
+  memcpy(
+      prohibited_request.event_identity_sha256,
+      prohibited_event_identity_sha256,
+      sizeof(prohibited_event_identity_sha256));
+  prohibited_request.expected_epoch = 1;
+  prohibited_request.now_tai_ns = INT64_C(1700000000123456001);
+  prohibited_request.now_utc_ns = INT64_C(1700000000123456001);
+  prohibited_request.next_original_state = IRFQ_INFINITE_SEQUENCE_VALUE_V2;
+  prohibited_request.next_original_value = 1;
+  prohibited_request.payload.data = prohibited_payload;
+  prohibited_request.payload.length = sizeof(prohibited_payload);
+  initialize_plan_output(&prohibited_response, &buffers, sizeof(buffers.output));
+  if (irfq_infinite_prepare_v2(create_response.session, &prohibited_request, &prohibited_response)
+          != IRFQ_INFINITE_STATUS_PROHIBITED_CREDENTIAL_OR_ENCRYPTION_V2
+      || prohibited_response.header.status != IRFQ_INFINITE_STATUS_PROHIBITED_CREDENTIAL_OR_ENCRYPTION_V2
+      || prohibited_response.prepare_id.high != 0 || prohibited_response.prepare_id.low != 0
+      || prohibited_response.action_count != 0 || prohibited_response.output.length != 0
+      || prohibited_response.native_state.length != 0) {
+    irfq_infinite_destroy_v2(create_response.session);
+    return 17;
   }
 
   initialize_input(&prepare_request.header, (uint32_t)sizeof(prepare_request));

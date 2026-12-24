@@ -520,9 +520,9 @@ if(SELF_TEST)
   set(_irfq_self_fake_source_tree 2222222222222222222222222222222222222222)
   set(_irfq_self_fake_source_merge_base 3333333333333333333333333333333333333333)
   set(_irfq_self_fake_source_diff 4444444444444444444444444444444444444444444444444444444444444444)
-  set(_irfq_self_spec_commit 23ecd154784d473090566498e1717443075701fc)
-  set(_irfq_self_spec_tree 61e2f737da74d17b915c55b33da8ba1d4b464f10)
-  set(_irfq_self_spec_bundle 437cf978419177c719a604496315395f57f1bbbafc3a9fc6b2f148a7b54230da)
+  set(_irfq_self_spec_commit 4d4fc4446d6d601523d0479066415e18786aee65)
+  set(_irfq_self_spec_tree 6b5ddb2b4d889bce3e284eb48455c8d7d4e5ca85)
+  set(_irfq_self_spec_bundle 0d766df83a731da7b82d4e18dca90317760a57ebbb1c6a486073a4a57fe55744)
   set(_irfq_self_image irfq-task2e-cpp:2026-08-30)
   set(_irfq_self_image_hash c333c04c1f5ca0496016b43996fbdeed30c3b1b91f5e1581a418bf68a518139c)
   set(_irfq_self_build_command
@@ -606,13 +606,13 @@ if(SELF_TEST)
   set(_irfq_obsolete_spec ${_irfq_self_common})
   list(TRANSFORM _irfq_obsolete_spec REPLACE
        "^-DIRFQ_PACKAGE_SPECIFICATION_COMMIT=.*"
-       "-DIRFQ_PACKAGE_SPECIFICATION_COMMIT=b6a225c1777d2a06d9d806b8311f4a752e65910d")
+       "-DIRFQ_PACKAGE_SPECIFICATION_COMMIT=23ecd154784d473090566498e1717443075701fc")
   list(TRANSFORM _irfq_obsolete_spec REPLACE
        "^-DIRFQ_PACKAGE_SPECIFICATION_TREE=.*"
-       "-DIRFQ_PACKAGE_SPECIFICATION_TREE=f5dbe6508ee285718771ccb5bf5a527694a8551e")
+       "-DIRFQ_PACKAGE_SPECIFICATION_TREE=61e2f737da74d17b915c55b33da8ba1d4b464f10")
   list(TRANSFORM _irfq_obsolete_spec REPLACE
        "^-DIRFQ_PACKAGE_SPECIFICATION_BUNDLE_SHA256=.*"
-       "-DIRFQ_PACKAGE_SPECIFICATION_BUNDLE_SHA256=1444e4f0653d96079b92318423ae2825334e0d641b8d669b66c70262b2f445e9")
+       "-DIRFQ_PACKAGE_SPECIFICATION_BUNDLE_SHA256=437cf978419177c719a604496315395f57f1bbbafc3a9fc6b2f148a7b54230da")
   execute_process(
     COMMAND "${CMAKE_COMMAND}" ${_irfq_obsolete_spec} -P "${_irfq_package_script}"
     RESULT_VARIABLE _irfq_obsolete_spec_result
@@ -1521,9 +1521,9 @@ _irfq_require_equal("${_irfq_value_source_commit}" "${IRFQ_VERIFIED_SOURCE_COMMI
 _irfq_require_equal("${_irfq_value_source_tree}" "${IRFQ_VERIFIED_SOURCE_TREE}" source_tree)
 _irfq_require_equal("${_irfq_value_source_merge_base}" "${IRFQ_VERIFIED_SOURCE_MERGE_BASE}" source_merge_base)
 _irfq_require_equal("${_irfq_value_source_diff_sha256}" "${IRFQ_VERIFIED_SOURCE_DIFF_SHA256}" source_diff_sha256)
-_irfq_require_equal("${_irfq_value_specification_commit}" "23ecd154784d473090566498e1717443075701fc" specification_commit)
-_irfq_require_equal("${_irfq_value_specification_tree}" "61e2f737da74d17b915c55b33da8ba1d4b464f10" specification_tree)
-_irfq_require_equal("${_irfq_value_specification_bundle_sha256}" "437cf978419177c719a604496315395f57f1bbbafc3a9fc6b2f148a7b54230da" specification_bundle_sha256)
+_irfq_require_equal("${_irfq_value_specification_commit}" "4d4fc4446d6d601523d0479066415e18786aee65" specification_commit)
+_irfq_require_equal("${_irfq_value_specification_tree}" "6b5ddb2b4d889bce3e284eb48455c8d7d4e5ca85" specification_tree)
+_irfq_require_equal("${_irfq_value_specification_bundle_sha256}" "0d766df83a731da7b82d4e18dca90317760a57ebbb1c6a486073a4a57fe55744" specification_bundle_sha256)
 _irfq_require_equal("${_irfq_value_target}" "x86_64-unknown-linux-gnu" target)
 _irfq_require_equal("${_irfq_value_build_image}" "irfq-task2e-cpp:2026-08-30" build_image)
 _irfq_require_equal("${_irfq_value_build_image_sha256}" "c333c04c1f5ca0496016b43996fbdeed30c3b1b91f5e1581a418bf68a518139c" build_image_sha256)
@@ -1554,9 +1554,9 @@ _irfq_require_equal("${_irfq_value_transport_dictionary_id}" "INFINITE-FIXT11" t
 _irfq_require_equal("${_irfq_value_transport_dictionary_size}" "9242" transport_dictionary_size)
 _irfq_require_equal("${_irfq_value_transport_dictionary_sha256}" "75ecae3957f5f5b0cc8613ac8976bb33dfe3e2edf012cdf36087b349ad5f85e5" transport_dictionary_sha256)
 _irfq_require_equal("${_irfq_value_application_dictionary_id}" "INFINITE-RFQ-1.0.0-EP299" application_dictionary_id)
-_irfq_require_equal("${_irfq_value_application_dictionary_size}" "79971" application_dictionary_size)
-_irfq_require_equal("${_irfq_value_application_dictionary_sha256}" "d9ce75d206573a391dbcb83a61665f3844916cfd63006d6ab99d645bac6d2551" application_dictionary_sha256)
-_irfq_require_equal("${_irfq_value_dictionary_provenance_sha256}" "18a671069a156f19a9898dcbe7a7e4b283f063116cc20d756bbcf9ef840d2af4" dictionary_provenance_sha256)
+_irfq_require_equal("${_irfq_value_application_dictionary_size}" "80027" application_dictionary_size)
+_irfq_require_equal("${_irfq_value_application_dictionary_sha256}" "ceec6ca98a3e389ad4e5efe52613838a1404cda16e81ed15bdd3e5804c0fc7fe" application_dictionary_sha256)
+_irfq_require_equal("${_irfq_value_dictionary_provenance_sha256}" "8037f35f5e13b57b1bffb9a23902e1ba3f975b97d2efe24b9f49e0dd8e4446cb" dictionary_provenance_sha256)
 _irfq_require_equal("${_irfq_value_dictionary_license_inventory_sha256}" "f76489fe025d794f38f394f34569d899235af925ad24444ebba555f09710de31" dictionary_license_inventory_sha256)
 _irfq_require_equal("${_irfq_value_c_abi_exports}" "irfq_infinite_abort_v2,irfq_infinite_apply_committed_v2,irfq_infinite_destroy_v2,irfq_infinite_prepare_v2,irfq_infinite_resume_v2,irfq_infinite_scan_v2,irfq_infinite_session_create_v2" c_abi_exports)
 _irfq_require_equal("${_irfq_value_c_abi_exports_sha256}" "90a3b98861d07a4fcc219e098d75bbaf99ba644f8b996c7725bffd5b28e8286e" c_abi_exports_sha256)

@@ -32,8 +32,8 @@
     {
       "id": "INFINITE-RFQ-1.0.0-profile",
       "path": "docs/fix-dictionaries/profile-infinite-rfq-1.0.0.v1.json",
-      "byte_length": 46289,
-      "sha256": "a5f254814bd235394d7fc848486a16432afd8b0e924325cf21166273169d94dc"
+      "byte_length": 46386,
+      "sha256": "52d4688aae3eb6639a242b27824fc494c4295324ebb129de32e31a96cf99aea4"
     },
     {
       "id": "INFINITE-PRIVATE-M1-overlay",
@@ -64,8 +64,8 @@
     {
       "id": "INFINITE-RFQ-1.0.0-EP299",
       "path": "docs/fix-dictionaries/generated/INFINITE-RFQ-1.0.0-EP299.xml",
-      "byte_length": 79971,
-      "sha256": "d9ce75d206573a391dbcb83a61665f3844916cfd63006d6ab99d645bac6d2551"
+      "byte_length": 80027,
+      "sha256": "ceec6ca98a3e389ad4e5efe52613838a1404cda16e81ed15bdd3e5804c0fc7fe"
     }
   ],
   "license_inventory": {

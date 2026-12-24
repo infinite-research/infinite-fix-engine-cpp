@@ -25,6 +25,8 @@
 
 #include "InfiniteSessionClassification.h"
 
+#include "InfiniteFrameAdapter.h"
+
 #include "Application.h"
 #include "DataDictionaryProvider.h"
 #include "Message.h"
@@ -1298,14 +1300,21 @@ InfiniteHeartbeatPlan InfiniteSessionPlanner::timer(
     const DataDictionaryProvider *dictionaries,
     const InfiniteSessionStaticProfile *profile) {
   constexpr std::uint64_t FLAGS_MASK = UINT64_C(0x1ff);
+  const bool hasReceivedLogon = (sessionFlags & UINT64_C(2)) != 0;
+  const bool hasSentLogon = (sessionFlags & UINT64_C(4)) != 0;
+  const bool hasReceivedLogout = (sessionFlags & UINT64_C(8)) != 0;
+  const bool hasSentLogout = (sessionFlags & UINT64_C(16)) != 0;
+  const bool hasPendingDisconnect = (sessionFlags & UINT64_C(256)) != 0;
+  const bool allowZeroLastReceived = hasSentLogon && !hasReceivedLogon;
   if (beginString.empty() || senderCompId.empty() || targetCompId.empty() || heartbeatSeconds == 0
       || heartbeatSeconds > static_cast<std::uint32_t>(std::numeric_limits<int>::max()) || senderSequence == 0
       || senderSequence >= FIX_SEQUENCE_BOUND || targetSequence == 0 || targetSequence >= FIX_SEQUENCE_BOUND
       || lastProcessedSequence >= FIX_SEQUENCE_BOUND || creationUtcNanoseconds <= 0 || nowTaiNanoseconds <= 0
       || nowUtcNanoseconds <= 0 || creationUtcNanoseconds > nowUtcNanoseconds || lastSentTaiNanoseconds <= 0
-      || lastReceivedTaiNanoseconds <= 0 || lastSentTaiNanoseconds > nowTaiNanoseconds
-      || lastReceivedTaiNanoseconds > nowTaiNanoseconds || (sessionFlags & ~FLAGS_MASK) != 0 || logonTimeoutSeconds == 0
-      || logoutTimeoutSeconds == 0 || logonTimeoutSeconds > static_cast<std::uint32_t>(std::numeric_limits<int>::max())
+      || lastReceivedTaiNanoseconds < 0 || (!allowZeroLastReceived && lastReceivedTaiNanoseconds == 0)
+      || lastSentTaiNanoseconds > nowTaiNanoseconds || lastReceivedTaiNanoseconds > nowTaiNanoseconds
+      || (sessionFlags & ~FLAGS_MASK) != 0 || logonTimeoutSeconds == 0 || logoutTimeoutSeconds == 0
+      || logonTimeoutSeconds > static_cast<std::uint32_t>(std::numeric_limits<int>::max())
       || logoutTimeoutSeconds > static_cast<std::uint32_t>(std::numeric_limits<int>::max())
       || testRequestCount > static_cast<std::uint32_t>(std::numeric_limits<int>::max())) {
     throw std::invalid_argument("Timer planner input");
@@ -1313,11 +1322,45 @@ InfiniteHeartbeatPlan InfiniteSessionPlanner::timer(
   auto scratchUtc = utcTime(creationUtcNanoseconds);
   const auto nowTai = utcTime(nowTaiNanoseconds);
   const auto nowUtc = utcTime(nowUtcNanoseconds);
-  const bool weekly = profile != nullptr && profile->scheduleMode == 2;
-  if (weekly && !governedSessionContains(*profile, creationUtcNanoseconds, nowUtcNanoseconds, nowUtc)) {
-    return {{}, senderSequence, targetSequence, testRequestCount, false};
+  const auto wholeSeconds = [](std::int64_t nanoseconds) noexcept -> std::uint64_t {
+    return static_cast<std::uint64_t>(nanoseconds / INT64_C(1000000000));
+  };
+  const auto elapsedSent = wholeSeconds(nowTaiNanoseconds) - wholeSeconds(lastSentTaiNanoseconds);
+  const auto elapsedReceived = lastReceivedTaiNanoseconds == 0
+                                   ? UINT64_C(0)
+                                   : wholeSeconds(nowTaiNanoseconds) - wholeSeconds(lastReceivedTaiNanoseconds);
+  if (hasSentLogout && !hasReceivedLogout && !hasPendingDisconnect
+      && elapsedSent >= static_cast<std::uint64_t>(logoutTimeoutSeconds)) {
+    return {{}, senderSequence, targetSequence, 0, true, 0, IRFQ_INFINITE_REASON_LOGOUT_TIMEOUT_V2};
   }
-  const bool logonTimeMatches = !weekly || governedRangeContains(*profile, 4, nowUtc);
+  if (hasReceivedLogout || hasPendingDisconnect) {
+    return {{}, senderSequence, targetSequence, 0, false, 0, IRFQ_INFINITE_REASON_NONE_V2};
+  }
+  const bool weekly = profile != nullptr && profile->scheduleMode == 2;
+  TimeRange checkedSessionTime = sessionTime;
+  const bool inSessionTime
+      = weekly ? governedSessionContains(*profile, creationUtcNanoseconds, nowUtcNanoseconds, nowUtc)
+               : (nonStop || checkedSessionTime.isInSameRange(nowUtc, utcTime(creationUtcNanoseconds)));
+  if (!inSessionTime) {
+    return {{}, senderSequence, targetSequence, 0, true, 0, IRFQ_INFINITE_REASON_SESSION_TIME_V2};
+  }
+  if (hasSentLogout) {
+    return {{}, senderSequence, targetSequence, 0, false, 0, IRFQ_INFINITE_REASON_NONE_V2};
+  }
+  if (hasSentLogon && !hasReceivedLogon) {
+    if (elapsedSent >= static_cast<std::uint64_t>(logonTimeoutSeconds)) {
+      return {{}, senderSequence, targetSequence, 0, true, 0, IRFQ_INFINITE_REASON_PROTOCOL_V2};
+    }
+    return {{}, senderSequence, targetSequence, 0, false, 0, IRFQ_INFINITE_REASON_NONE_V2};
+  }
+  if (!hasReceivedLogon) {
+    return {{}, senderSequence, targetSequence, 0, false, 0, IRFQ_INFINITE_REASON_NONE_V2};
+  }
+  TimeRange checkedLogonTime = logonTime;
+  const bool logonTimeMatches
+      = weekly ? governedRangeContains(*profile, 4, nowUtc) : (nonStop || checkedLogonTime.isInRange(nowUtc));
+  const bool heartbeatTimedOut
+      = elapsedReceived >= (UINT64_C(12) * static_cast<std::uint64_t>(heartbeatSeconds) + UINT64_C(4)) / UINT64_C(5);
   PlanningApplication application("", profile, lastProcessedSequence);
   PlanningStoreFactory stores;
   DataDictionaryProvider emptyDictionaries;
@@ -1345,24 +1388,38 @@ InfiniteHeartbeatPlan InfiniteSessionPlanner::timer(
   session.setLogoutTimeout(static_cast<int>(logoutTimeoutSeconds));
   session.m_state.heartBtInt(static_cast<int>(heartbeatSeconds));
   session.m_state.enabled((sessionFlags & UINT64_C(1)) != 0 && logonTimeMatches);
-  session.m_state.receivedLogon((sessionFlags & UINT64_C(2)) != 0);
-  session.m_state.sentLogon((sessionFlags & UINT64_C(4)) != 0);
-  session.m_state.sentLogout((sessionFlags & UINT64_C(16)) != 0);
+  session.m_state.receivedLogon(hasReceivedLogon);
+  session.m_state.sentLogon(hasSentLogon);
+  session.m_state.sentLogout(hasSentLogout);
   session.m_state.receivedReset((sessionFlags & UINT64_C(32)) != 0);
   session.m_state.sentReset((sessionFlags & UINT64_C(64)) != 0);
-  session.m_state.initiate((sessionFlags & UINT64_C(4)) != 0 && (sessionFlags & UINT64_C(2)) == 0);
+  session.m_state.initiate(false);
   session.m_state.testRequest(static_cast<int>(testRequestCount));
   session.m_state.lastSentTime(utcTime(lastSentTaiNanoseconds));
   session.m_state.lastReceivedTime(utcTime(lastReceivedTaiNanoseconds));
   session.setResponder(&responder);
+
+  if (!logonTimeMatches || (sessionFlags & UINT64_C(1)) == 0) {
+    session.generateLogout(session.m_state.logoutReason());
+    return {
+        std::move(responder.output),
+        stores.nextSender(),
+        stores.nextTarget(),
+        0,
+        heartbeatTimedOut,
+        0,
+        heartbeatTimedOut ? IRFQ_INFINITE_REASON_HEARTBEAT_TIMEOUT_V2 : IRFQ_INFINITE_REASON_NONE_V2};
+  }
 
   session.next(nowTai, nowUtc);
   return {
       std::move(responder.output),
       stores.nextSender(),
       stores.nextTarget(),
-      static_cast<std::uint32_t>(session.m_state.testRequest()),
-      responder.disconnected};
+      responder.disconnected ? 0U : static_cast<std::uint32_t>(session.m_state.testRequest()),
+      responder.disconnected,
+      0,
+      responder.disconnected ? IRFQ_INFINITE_REASON_HEARTBEAT_TIMEOUT_V2 : IRFQ_INFINITE_REASON_NONE_V2};
 }
 
 InfiniteHeartbeatPlan InfiniteSessionPlanner::gapFill(

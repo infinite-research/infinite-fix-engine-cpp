@@ -244,6 +244,7 @@
       <field name="SettlCurrency" required="N" />
       <field name="SettlCurrencyCodeSource" required="N" />
       <field name="InfiniteHomeSiteID" required="N" />
+      <field name="InfiniteReceiptTime" required="N" />
       <field name="InfiniteAdjudicationTime" required="N" />
       <field name="InfiniteOutcomeRef" required="N" />
       <field name="InfiniteSettlementPartitionID" required="N" />
