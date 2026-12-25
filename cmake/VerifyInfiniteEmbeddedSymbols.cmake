@@ -4,6 +4,15 @@ foreach(required IN ITEMS IRFQ_INFINITE_ARCHIVE IRFQ_INFINITE_AR IRFQ_INFINITE_R
   endif()
 endforeach()
 
+set(embed_perps OFF)
+if(DEFINED IRFQ_INFINITE_EMBED_PERPS_DICTIONARY)
+  if(NOT IRFQ_INFINITE_EMBED_PERPS_DICTIONARY STREQUAL "ON"
+     AND NOT IRFQ_INFINITE_EMBED_PERPS_DICTIONARY STREQUAL "OFF")
+    message(FATAL_ERROR "IRFQ_INFINITE_EMBED_PERPS_DICTIONARY must be ON or OFF")
+  endif()
+  set(embed_perps "${IRFQ_INFINITE_EMBED_PERPS_DICTIONARY}")
+endif()
+
 execute_process(
   COMMAND "${IRFQ_INFINITE_READELF}" -Ws "${IRFQ_INFINITE_ARCHIVE}"
   RESULT_VARIABLE result
@@ -66,16 +75,29 @@ string(
   localized
   "${symbols}")
 list(LENGTH localized localized_count)
-if(NOT localized_count EQUAL 6)
-  message(FATAL_ERROR "Expected 6 localized dictionary boundary symbols, found ${localized_count}")
-endif()
-foreach(symbol IN ITEMS
+set(expected_symbols
     _binary_irfq_infinite_fixt11_xml_start
     _binary_irfq_infinite_fixt11_xml_end
     _binary_irfq_infinite_fixt11_xml_size
     _binary_irfq_infinite_rfq_1_0_0_ep299_xml_start
     _binary_irfq_infinite_rfq_1_0_0_ep299_xml_end
     _binary_irfq_infinite_rfq_1_0_0_ep299_xml_size)
+if(embed_perps STREQUAL "ON")
+  set(expected_count 9)
+  list(APPEND expected_symbols
+       _binary_irfq_infinite_rfq_perps_1_0_0_ep299_xml_start
+       _binary_irfq_infinite_rfq_perps_1_0_0_ep299_xml_end
+       _binary_irfq_infinite_rfq_perps_1_0_0_ep299_xml_size)
+else()
+  set(expected_count 6)
+  if(symbols MATCHES "_binary_irfq_infinite_rfq_perps_1_0_0_ep299_xml")
+    message(FATAL_ERROR "Track A perpetuals dictionary resource is unexpectedly embedded in v2 mode")
+  endif()
+endif()
+if(NOT localized_count EQUAL expected_count)
+  message(FATAL_ERROR "Expected ${expected_count} localized dictionary boundary symbols, found ${localized_count}")
+endif()
+foreach(symbol IN LISTS expected_symbols)
   if(NOT symbols MATCHES "[^\n]*LOCAL[ \t]+DEFAULT[^\n]*${symbol}([ \t\n]|$)")
     message(FATAL_ERROR "Embedded dictionary boundary is absent or not local: ${symbol}")
   endif()

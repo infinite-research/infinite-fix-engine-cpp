@@ -50,7 +50,13 @@ struct InfiniteEmbeddedDictionary {
   std::size_t size;
 };
 
+#ifdef IRFQ_INFINITE_EMBED_PERPS_DICTIONARY
+extern "C" const InfiniteEmbeddedDictionary irfq_infinite_embedded_dictionaries_v1[3];
+constexpr std::size_t INFINITE_EMBEDDED_DICTIONARY_COUNT = 3;
+#else
 extern "C" const InfiniteEmbeddedDictionary irfq_infinite_embedded_dictionaries_v1[2];
+constexpr std::size_t INFINITE_EMBEDDED_DICTIONARY_COUNT = 2;
+#endif
 #endif
 
 namespace {
@@ -78,6 +84,7 @@ constexpr std::uint32_t CONTINUATION_RESEND = 1;
 constexpr std::uint32_t CONTINUATION_QUEUED_INBOUND = 2;
 constexpr std::uint32_t CONTINUATION_APPLICATION_BLOCK = 3;
 constexpr std::uint32_t CONTINUATION_READ_RESULT = 4;
+#ifdef IRFQ_INFINITE_EMBED_DICTIONARIES
 constexpr char INFINITE_DEFAULT_CUSTOM_APPLICATION_VERSION[] = "INFINITE-RFQ-1.0.0";
 constexpr char INFINITE_TRANSPORT_DICTIONARY_ID[] = "INFINITE-FIXT11";
 constexpr char INFINITE_APPLICATION_DICTIONARY_ID[] = "INFINITE-RFQ-1.0.0-EP299";
@@ -91,6 +98,16 @@ constexpr std::array<std::uint8_t, 32> INFINITE_APPLICATION_DICTIONARY_SHA256{{
     0xce, 0xec, 0x6c, 0xa9, 0x8a, 0x3e, 0x38, 0x9a, 0xd4, 0xe5, 0xef, 0xe5, 0x26, 0x13, 0x83, 0x8a,
     0x14, 0x04, 0xcd, 0xa1, 0x6e, 0x81, 0xed, 0x15, 0xbd, 0xd3, 0xe5, 0x80, 0x4c, 0x0f, 0xc7, 0xfe,
 }};
+#ifdef IRFQ_INFINITE_EMBED_PERPS_DICTIONARY
+constexpr char INFINITE_PERPS_DEFAULT_CUSTOM_APPLICATION_VERSION[] = "INFINITE-RFQ-PERPS-1.0.0";
+constexpr char INFINITE_PERPS_APPLICATION_DICTIONARY_ID[] = "INFINITE-RFQ-PERPS-1.0.0-EP299";
+constexpr std::size_t INFINITE_PERPS_APPLICATION_DICTIONARY_SIZE = 59591;
+constexpr std::array<std::uint8_t, 32> INFINITE_PERPS_APPLICATION_DICTIONARY_SHA256{{
+    0xfc, 0x9b, 0xcb, 0xbc, 0x56, 0xc8, 0x07, 0xfb, 0x81, 0xc4, 0x83, 0xd1, 0x7b, 0x41, 0x13, 0xb7,
+    0xd8, 0xf8, 0x2c, 0xb1, 0xd9, 0x45, 0xdc, 0xc6, 0x35, 0xb9, 0x8c, 0xa5, 0xf5, 0x4f, 0x9a, 0x8f,
+}};
+#endif
+#endif
 
 class DeclaredLimit final : public std::exception {};
 class ProhibitedCredentialOrEncryption final : public std::exception {};
@@ -477,6 +494,7 @@ struct Profile {
   std::string participantSubId;
   std::string participantLocationId;
   std::string qualifier;
+  std::string profileName;
   std::string defaultCustomApplicationVersion;
   std::string transportDictionaryId;
   std::array<std::uint8_t, 32> transportDictionarySha256{};
@@ -587,11 +605,11 @@ bool parseProfile(const irfq_infinite_slice_v2 &config, Profile &profile) {
       return false;
     }
   }
-  if (!bytesEqual(fields[42], "INFINITE-RFQ-1.0.0") || !unsigned32(fields[43]) || fields[43].number != 10
-      || !unsigned32(fields[44]) || fields[44].number != 299 || !printable(fields[45], 1, 64)
-      || !printable(fields[46], 1, 64) || fields[47].type != CborValue::Type::Bytes || fields[47].length != 32
-      || !nonzero(fields[47].bytes, 32) || !printable(fields[48], 1, 64) || fields[49].type != CborValue::Type::Bytes
-      || fields[49].length != 32 || !nonzero(fields[49].bytes, 32)) {
+  if (!printable(fields[42], 1, 64) || !unsigned32(fields[43]) || fields[43].number != 10 || !unsigned32(fields[44])
+      || fields[44].number != 299 || !printable(fields[45], 1, 64) || !printable(fields[46], 1, 64)
+      || fields[47].type != CborValue::Type::Bytes || fields[47].length != 32 || !nonzero(fields[47].bytes, 32)
+      || !printable(fields[48], 1, 64) || fields[49].type != CborValue::Type::Bytes || fields[49].length != 32
+      || !nonzero(fields[49].bytes, 32)) {
     return false;
   }
   const auto scheduleMode = fields[11].number;
@@ -669,6 +687,7 @@ bool parseProfile(const irfq_infinite_slice_v2 &config, Profile &profile) {
   profile.persistMessages = fields[35].boolean;
   profile.validateLengthAndChecksum = fields[36].boolean;
   profile.sendNextExpectedMsgSeqNum = fields[37].boolean;
+  profile.profileName.assign(reinterpret_cast<const char *>(fields[42].bytes), fields[42].length);
   profile.defaultCustomApplicationVersion.assign(reinterpret_cast<const char *>(fields[45].bytes), fields[45].length);
   profile.transportDictionaryId.assign(reinterpret_cast<const char *>(fields[46].bytes), fields[46].length);
   std::copy_n(fields[47].bytes, profile.transportDictionarySha256.size(), profile.transportDictionarySha256.begin());
@@ -680,19 +699,51 @@ bool parseProfile(const irfq_infinite_slice_v2 &config, Profile &profile) {
   return true;
 }
 
-bool governedDictionaries(const Profile &profile, FIX::DataDictionaryProvider &dictionaries) {
-  if (profile.defaultCustomApplicationVersion != INFINITE_DEFAULT_CUSTOM_APPLICATION_VERSION
-      || profile.transportDictionaryId != INFINITE_TRANSPORT_DICTIONARY_ID
-      || profile.transportDictionarySha256 != INFINITE_TRANSPORT_DICTIONARY_SHA256
-      || profile.applicationDictionaryId != INFINITE_APPLICATION_DICTIONARY_ID
-      || profile.applicationDictionarySha256 != INFINITE_APPLICATION_DICTIONARY_SHA256) {
+#ifdef IRFQ_INFINITE_EMBED_DICTIONARIES
+struct EmbeddedProfileSelection {
+  std::size_t applicationIndex{0};
+  std::size_t applicationSize{0};
+  const std::array<std::uint8_t, 32> *applicationSha256{nullptr};
+};
+
+bool selectEmbeddedProfile(const Profile &profile, EmbeddedProfileSelection &selection) noexcept {
+  if (profile.transportDictionaryId != INFINITE_TRANSPORT_DICTIONARY_ID
+      || profile.transportDictionarySha256 != INFINITE_TRANSPORT_DICTIONARY_SHA256) {
     return false;
   }
-#ifdef IRFQ_INFINITE_EMBED_DICTIONARIES
-  const auto &transport = irfq_infinite_embedded_dictionaries_v1[0];
-  const auto &application = irfq_infinite_embedded_dictionaries_v1[1];
+  if (profile.profileName == INFINITE_DEFAULT_CUSTOM_APPLICATION_VERSION
+      && profile.defaultCustomApplicationVersion == INFINITE_DEFAULT_CUSTOM_APPLICATION_VERSION
+      && profile.applicationDictionaryId == INFINITE_APPLICATION_DICTIONARY_ID
+      && profile.applicationDictionarySha256 == INFINITE_APPLICATION_DICTIONARY_SHA256) {
+    selection = {1, INFINITE_APPLICATION_DICTIONARY_SIZE, &INFINITE_APPLICATION_DICTIONARY_SHA256};
+    return true;
+  }
+#ifdef IRFQ_INFINITE_EMBED_PERPS_DICTIONARY
+  if (profile.profileName == INFINITE_PERPS_DEFAULT_CUSTOM_APPLICATION_VERSION
+      && profile.defaultCustomApplicationVersion == INFINITE_PERPS_DEFAULT_CUSTOM_APPLICATION_VERSION
+      && profile.applicationDictionaryId == INFINITE_PERPS_APPLICATION_DICTIONARY_ID
+      && profile.applicationDictionarySha256 == INFINITE_PERPS_APPLICATION_DICTIONARY_SHA256) {
+    selection = {2, INFINITE_PERPS_APPLICATION_DICTIONARY_SIZE, &INFINITE_PERPS_APPLICATION_DICTIONARY_SHA256};
+    return true;
+  }
+#endif
+  return false;
+}
+
+bool loadVerifiedEmbeddedDictionaries(
+    const Profile &profile,
+    const InfiniteEmbeddedDictionary *embedded,
+    std::size_t embeddedCount,
+    FIX::DataDictionaryProvider &dictionaries) {
+  EmbeddedProfileSelection selection;
+  if (embedded == nullptr || !selectEmbeddedProfile(profile, selection)
+      || selection.applicationIndex >= embeddedCount) {
+    return false;
+  }
+  const auto &transport = embedded[0];
+  const auto &application = embedded[selection.applicationIndex];
   if (transport.data == nullptr || transport.size != INFINITE_TRANSPORT_DICTIONARY_SIZE || application.data == nullptr
-      || application.size != INFINITE_APPLICATION_DICTIONARY_SIZE) {
+      || application.size != selection.applicationSize) {
     return false;
   }
   Sha256 transportSha256;
@@ -700,7 +751,7 @@ bool governedDictionaries(const Profile &profile, FIX::DataDictionaryProvider &d
   Sha256 applicationSha256;
   applicationSha256.update(application.data, application.size);
   if (transportSha256.finish() != INFINITE_TRANSPORT_DICTIONARY_SHA256
-      || applicationSha256.finish() != INFINITE_APPLICATION_DICTIONARY_SHA256) {
+      || applicationSha256.finish() != *selection.applicationSha256) {
     return false;
   }
   try {
@@ -717,7 +768,18 @@ bool governedDictionaries(const Profile &profile, FIX::DataDictionaryProvider &d
     return false;
   }
   return true;
+}
+#endif
+
+bool governedDictionaries(const Profile &profile, FIX::DataDictionaryProvider &dictionaries) {
+#ifdef IRFQ_INFINITE_EMBED_DICTIONARIES
+  return loadVerifiedEmbeddedDictionaries(
+      profile,
+      irfq_infinite_embedded_dictionaries_v1,
+      INFINITE_EMBEDDED_DICTIONARY_COUNT,
+      dictionaries);
 #else
+  static_cast<void>(profile);
   static_cast<void>(dictionaries);
   return false;
 #endif
@@ -4048,6 +4110,37 @@ bool verifyInfiniteFrameAdapterStockNonconformanceSmokeSha256ZeroizesStorage() n
   };
   return checkStorage(MULTI_BLOCK_SECRET, true) && checkStorage(PARTIAL_BLOCK_SECRET, false);
 }
+
+#ifdef IRFQ_INFINITE_EMBED_DICTIONARIES
+bool verifyInfiniteFrameAdapterStockNonconformanceSmokeEmbeddedDigestCheck(
+    const std::uint8_t *config,
+    std::size_t configLength,
+    std::size_t tamperIndex,
+    std::size_t tamperOffset) noexcept {
+  try {
+    Profile profile;
+    const irfq_infinite_slice_v2 configSlice{config, configLength};
+    if (!parseProfile(configSlice, profile) || tamperIndex >= INFINITE_EMBEDDED_DICTIONARY_COUNT) {
+      return false;
+    }
+    std::array<InfiniteEmbeddedDictionary, INFINITE_EMBEDDED_DICTIONARY_COUNT> table{};
+    for (std::size_t index = 0; index < INFINITE_EMBEDDED_DICTIONARY_COUNT; ++index) {
+      table[index] = irfq_infinite_embedded_dictionaries_v1[index];
+    }
+    const auto &original = table[tamperIndex];
+    if (original.data == nullptr || tamperOffset >= original.size) {
+      return false;
+    }
+    std::vector<unsigned char> tampered(original.data, original.data + original.size);
+    tampered[tamperOffset] ^= 0x01;
+    table[tamperIndex] = {tampered.data(), tampered.size()};
+    FIX::DataDictionaryProvider dictionaries;
+    return !loadVerifiedEmbeddedDictionaries(profile, table.data(), table.size(), dictionaries);
+  } catch (...) {
+    return false;
+  }
+}
+#endif
 
 bool infiniteFrameAdapterStockNonconformanceSmokePendingPlanRetainsBusinessRejectRefId() noexcept {
   return retainsBusinessRejectRefId<PendingPlan>(0);

@@ -81,12 +81,17 @@ option(QUICKFIX_SHARED_LIBS "Build using shared libraries" ON)
 option(QUICKFIX_EXAMPLES "Build quickfix examples" ON)
 option(QUICKFIX_TESTS "Build quickfix tests" ON)
 option(IRFQ_INFINITE_EMBED_DICTIONARIES "Embed approved FIX dictionaries in the static Infinite adapter archive" OFF)
+option(IRFQ_INFINITE_EMBED_PERPS_DICTIONARY "Embed Track A perpetuals candidate FIX dictionary in the static Infinite adapter archive" OFF)
 
 include(QuickfixPlatformSettings)
 include(QuickfixPrebuildSetup)
 
 if (QUICKFIX_TESTS)
   enable_testing()
+endif()
+
+if(IRFQ_INFINITE_EMBED_PERPS_DICTIONARY AND NOT IRFQ_INFINITE_EMBED_DICTIONARIES)
+  message(FATAL_ERROR "IRFQ_INFINITE_EMBED_PERPS_DICTIONARY requires IRFQ_INFINITE_EMBED_DICTIONARIES=ON")
 endif()
 
 if(IRFQ_INFINITE_EMBED_DICTIONARIES)
@@ -134,7 +139,9 @@ if(IRFQ_INFINITE_EMBED_DICTIONARIES)
   message(STATUS "Infinite adapter toolchain: GCC/G++ 13.3.0; GNU objcopy/ld 2.42")
 
   include(VerifyInfiniteDictionaryPins)
-  irfq_verify_infinite_dictionary_pins("${CMAKE_CURRENT_SOURCE_DIR}/spec")
+  irfq_verify_infinite_dictionary_pins(
+    "${CMAKE_CURRENT_SOURCE_DIR}/spec"
+    "${IRFQ_INFINITE_EMBED_PERPS_DICTIONARY}")
   foreach(_irfq_name IN LISTS IRFQ_INFINITE_GOVERNED_INPUTS)
     set(_irfq_path "${CMAKE_CURRENT_SOURCE_DIR}/spec/${_irfq_name}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_irfq_path}")
@@ -207,6 +214,7 @@ if(IRFQ_INFINITE_EMBED_DICTIONARIES)
             "-DIRFQ_INFINITE_ARCHIVE=$<TARGET_FILE:quickfix>"
             "-DIRFQ_INFINITE_AR=${CMAKE_AR}"
             "-DIRFQ_INFINITE_READELF=${IRFQ_INFINITE_READELF}"
+            "-DIRFQ_INFINITE_EMBED_PERPS_DICTIONARY=${IRFQ_INFINITE_EMBED_PERPS_DICTIONARY}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyInfiniteEmbeddedSymbols.cmake"
     COMMAND "${CMAKE_COMMAND}"
             "-DIRFQ_PACKAGE_BINARY_DIR=${CMAKE_BINARY_DIR}"
@@ -248,6 +256,7 @@ if(IRFQ_INFINITE_EMBED_DICTIONARIES)
             "-DIRFQ_PACKAGE_QUICKFIX_EXAMPLES=${QUICKFIX_EXAMPLES}"
             "-DIRFQ_PACKAGE_QUICKFIX_TESTS=${QUICKFIX_TESTS}"
             "-DIRFQ_PACKAGE_EMBED_DICTIONARIES=${IRFQ_INFINITE_EMBED_DICTIONARIES}"
+            "-DIRFQ_PACKAGE_EMBED_PERPS_DICTIONARY=${IRFQ_INFINITE_EMBED_PERPS_DICTIONARY}"
             "-DIRFQ_PACKAGE_HAVE_MYSQL=${HAVE_MYSQL}"
             "-DIRFQ_PACKAGE_HAVE_POSTGRESQL=${HAVE_POSTGRESQL}"
             "-DIRFQ_PACKAGE_HAVE_ODBC=${HAVE_ODBC}"

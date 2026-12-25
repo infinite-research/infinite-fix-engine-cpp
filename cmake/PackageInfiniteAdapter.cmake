@@ -308,6 +308,7 @@ foreach(_required IN ITEMS
     IRFQ_PACKAGE_QUICKFIX_EXAMPLES
     IRFQ_PACKAGE_QUICKFIX_TESTS
     IRFQ_PACKAGE_EMBED_DICTIONARIES
+    IRFQ_PACKAGE_EMBED_PERPS_DICTIONARY
     IRFQ_PACKAGE_HAVE_MYSQL
     IRFQ_PACKAGE_HAVE_POSTGRESQL
     IRFQ_PACKAGE_HAVE_ODBC
@@ -414,8 +415,22 @@ foreach(_unset_build_setting IN ITEMS
     message(FATAL_ERROR "packaging rejects non-governed build setting ${_unset_build_setting}")
   endif()
 endforeach()
-set(_irfq_canonical_build_command
-    "cmake -S /src -B /build -G Ninja -DCMAKE_C_COMPILER=/usr/bin/gcc-13 -DCMAKE_CXX_COMPILER=/usr/bin/g++-13 -DCMAKE_BUILD_TYPE=Release -DHAVE_SSL=OFF -DQUICKFIX_SHARED_LIBS=OFF -DQUICKFIX_EXAMPLES=OFF -DQUICKFIX_TESTS=ON -DIRFQ_INFINITE_EMBED_DICTIONARIES=ON -DQUICKFIX_LIB_OUTPUT_DIR=/build/out && cmake --build /build --parallel 2 --target infinite_adapter_package")
+if(NOT IRFQ_PACKAGE_EMBED_DICTIONARIES STREQUAL "ON")
+  message(FATAL_ERROR "packaging requires IRFQ_PACKAGE_EMBED_DICTIONARIES=ON")
+endif()
+if(NOT IRFQ_PACKAGE_EMBED_PERPS_DICTIONARY STREQUAL "ON"
+   AND NOT IRFQ_PACKAGE_EMBED_PERPS_DICTIONARY STREQUAL "OFF")
+  message(FATAL_ERROR "IRFQ_PACKAGE_EMBED_PERPS_DICTIONARY must be ON or OFF")
+endif()
+if(IRFQ_PACKAGE_EMBED_PERPS_DICTIONARY STREQUAL "ON")
+  set(_irfq_canonical_build_command
+      "cmake -S /src -B /build -G Ninja -DCMAKE_C_COMPILER=/usr/bin/gcc-13 -DCMAKE_CXX_COMPILER=/usr/bin/g++-13 -DCMAKE_BUILD_TYPE=Release -DHAVE_SSL=OFF -DQUICKFIX_SHARED_LIBS=OFF -DQUICKFIX_EXAMPLES=OFF -DQUICKFIX_TESTS=ON -DIRFQ_INFINITE_EMBED_DICTIONARIES=ON -DIRFQ_INFINITE_EMBED_PERPS_DICTIONARY=ON -DQUICKFIX_LIB_OUTPUT_DIR=/build/out && cmake --build /build --parallel 2 --target infinite_adapter_package")
+  set(_irfq_manifest_schema irfq.infinite-fix-engine-artifact.v3)
+else()
+  set(_irfq_canonical_build_command
+      "cmake -S /src -B /build -G Ninja -DCMAKE_C_COMPILER=/usr/bin/gcc-13 -DCMAKE_CXX_COMPILER=/usr/bin/g++-13 -DCMAKE_BUILD_TYPE=Release -DHAVE_SSL=OFF -DQUICKFIX_SHARED_LIBS=OFF -DQUICKFIX_EXAMPLES=OFF -DQUICKFIX_TESTS=ON -DIRFQ_INFINITE_EMBED_DICTIONARIES=ON -DQUICKFIX_LIB_OUTPUT_DIR=/build/out && cmake --build /build --parallel 2 --target infinite_adapter_package")
+  set(_irfq_manifest_schema irfq.infinite-fix-engine-artifact.v2)
+endif()
 if(NOT "${IRFQ_PACKAGE_BUILD_COMMAND}" STREQUAL "${_irfq_canonical_build_command}")
   message(FATAL_ERROR "IRFQ_PACKAGE_BUILD_COMMAND must equal the canonical governed build command")
 endif()
@@ -564,7 +579,7 @@ file(SIZE "${_irfq_stage_dir}/LICENSES.txt" _irfq_licenses_size)
 file(SHA256 "${_irfq_stage_dir}/LICENSES.txt" _irfq_licenses_hash)
 
 set(_irfq_manifest "${_irfq_stage_dir}/manifest.sha256")
-file(WRITE "${_irfq_manifest}" "schema=irfq.infinite-fix-engine-artifact.v2\n")
+file(WRITE "${_irfq_manifest}" "schema=${_irfq_manifest_schema}\n")
 function(_irfq_manifest_line key value)
   file(APPEND "${_irfq_manifest}" "${key}=${value}\n")
 endfunction()
@@ -600,6 +615,13 @@ _irfq_manifest_line(application_dictionary_size 80027)
 _irfq_manifest_line(application_dictionary_sha256 ceec6ca98a3e389ad4e5efe52613838a1404cda16e81ed15bdd3e5804c0fc7fe)
 _irfq_manifest_line(dictionary_provenance_sha256 8037f35f5e13b57b1bffb9a23902e1ba3f975b97d2efe24b9f49e0dd8e4446cb)
 _irfq_manifest_line(dictionary_license_inventory_sha256 f76489fe025d794f38f394f34569d899235af925ad24444ebba555f09710de31)
+if(IRFQ_PACKAGE_EMBED_PERPS_DICTIONARY STREQUAL "ON")
+  _irfq_manifest_line(perps_application_dictionary_id INFINITE-RFQ-PERPS-1.0.0-EP299)
+  _irfq_manifest_line(perps_application_dictionary_size 59591)
+  _irfq_manifest_line(perps_application_dictionary_sha256 fc9bcbbc56c807fb81c483d17b4113b7d8f82cb1d945dcc635b98ca5f54f9a8f)
+  _irfq_manifest_line(perps_dictionary_provenance_sha256 f116fb38ebdc90429e8eeef7ed19fd2027dc79dace03e96d57eb16b96fe3ee41)
+  _irfq_manifest_line(perps_dictionary_license_inventory_sha256 9cbd9985b1bbf5add8e32112d94ebf33fc92475a10283b931f571462e1878f56)
+endif()
 _irfq_manifest_line(c_abi_exports "irfq_infinite_abort_v2,irfq_infinite_apply_committed_v2,irfq_infinite_destroy_v2,irfq_infinite_prepare_v2,irfq_infinite_resume_v2,irfq_infinite_scan_v2,irfq_infinite_session_create_v2")
 _irfq_manifest_line(c_abi_exports_sha256 90a3b98861d07a4fcc219e098d75bbaf99ba644f8b996c7725bffd5b28e8286e)
 _irfq_manifest_line(archive_path libquickfix.a)
@@ -633,6 +655,7 @@ execute_process(
           "-DIRFQ_EXPECTED_GIT=${IRFQ_PACKAGE_GIT}"
           "-DIRFQ_EXPECTED_SHA256SUM=${IRFQ_PACKAGE_SHA256SUM}"
           "-DIRFQ_VERIFY_SELF_TEST=${_irfq_self_test_mode}"
+          "-DIRFQ_EXPECTED_EMBED_PERPS_DICTIONARY=${IRFQ_PACKAGE_EMBED_PERPS_DICTIONARY}"
           "-DIRFQ_EXPECTED_BUILD_COMMAND=${IRFQ_PACKAGE_BUILD_COMMAND}"
           -P "${CMAKE_CURRENT_LIST_DIR}/VerifyInfiniteAdapterPackage.cmake"
   RESULT_VARIABLE _irfq_verify_result

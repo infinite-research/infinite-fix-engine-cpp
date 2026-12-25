@@ -1,0 +1,71 @@
+{
+  "schema": "irfq.fix-dictionary-provenance.v1",
+  "profile": {
+    "id": "INFINITE-RFQ-PERPS-1.0.0",
+    "begin_string": "FIXT.1.1",
+    "default_appl_ver_id": "10",
+    "default_appl_ext_id": 299,
+    "default_cstm_appl_ver_id": "INFINITE-RFQ-PERPS-1.0.0"
+  },
+  "runtime": {
+    "kind": "reproduction-contract",
+    "required": {
+      "implementation": "CPython",
+      "version": "3.14.6",
+      "image": "docker.io/library/python@sha256:f70215e5dbe2a47dee6d23f9c6d358bf3c148f59cce2fd165b61118e9d80f2bb",
+      "platform": "linux/amd64"
+    }
+  },
+  "inputs": [
+    {
+      "id": "INFINITE-FIXT11",
+      "path": "docs/fix-dictionaries/generated/INFINITE-FIXT11.xml",
+      "byte_length": 9242,
+      "sha256": "75ecae3957f5f5b0cc8613ac8976bb33dfe3e2edf012cdf36087b349ad5f85e5"
+    },
+    {
+      "id": "FIXTradingCommunity-OrchestraFIXLatest-EP299-aeb6d6d7",
+      "path": "docs/fix-dictionaries/sources/FIX Standard/OrchestraFIXLatest.xml",
+      "byte_length": 9785062,
+      "sha256": "077b954850a8c6b399a0377d36c0ec1bbc996fa9a78c255468affed9cff56110"
+    },
+    {
+      "id": "INFINITE-RFQ-PERPS-1.0.0-profile",
+      "path": "docs/fix-dictionaries/profile-infinite-rfq-perps-1.0.0.v1.json",
+      "byte_length": 27546,
+      "sha256": "f8797bb48c06e6eab8bea00e40594b78a1e43df24d20f0b8c964bee5d92ca005"
+    },
+    {
+      "id": "INFINITE-PRIVATE-M3-TRACK-A-overlay",
+      "path": "docs/fix-dictionaries/overlay-infinite-private-m3-track-a.v1.json",
+      "byte_length": 5078,
+      "sha256": "dbe7d7b8f405b8957c3b396c10703efa92ef54a85d5d953d46a5a18413722c18"
+    },
+    {
+      "id": "stdlib-perps-generator",
+      "path": "docs/fix-dictionaries/generate_perps.py",
+      "byte_length": 77986,
+      "sha256": "9a9168422cab093c9a3e5619a15be0c1d59090909dbd91f744cb3d0a54794146"
+    },
+    {
+      "id": "license-inventory-perps",
+      "path": "docs/fix-dictionaries/licenses/license-inventory-perps-1.0.0.v1.json",
+      "byte_length": 964,
+      "sha256": "9cbd9985b1bbf5add8e32112d94ebf33fc92475a10283b931f571462e1878f56"
+    }
+  ],
+  "outputs": [
+    {
+      "id": "INFINITE-RFQ-PERPS-1.0.0-EP299",
+      "path": "docs/fix-dictionaries/generated-perps/INFINITE-RFQ-PERPS-1.0.0-EP299.xml",
+      "byte_length": 59591,
+      "sha256": "fc9bcbbc56c807fb81c483d17b4113b7d8f82cb1d945dcc635b98ca5f54f9a8f"
+    }
+  ],
+  "license_inventory": {
+    "schema": "irfq.fix-license-inventory.v1",
+    "path": "docs/fix-dictionaries/licenses/license-inventory-perps-1.0.0.v1.json",
+    "byte_length": 964,
+    "sha256": "9cbd9985b1bbf5add8e32112d94ebf33fc92475a10283b931f571462e1878f56"
+  }
+}

@@ -6,7 +6,7 @@ set(_irfq_package_files
     infinite-frame-adapter-abi.v2.tsv
     libquickfix.a
     manifest.sha256)
-set(_irfq_manifest_keys
+set(_irfq_manifest_keys_v2
     schema
     source_commit
     source_tree
@@ -40,6 +40,59 @@ set(_irfq_manifest_keys
     application_dictionary_sha256
     dictionary_provenance_sha256
     dictionary_license_inventory_sha256
+    c_abi_exports
+    c_abi_exports_sha256
+    archive_path
+    archive_size
+    archive_sha256
+    header_path
+    header_size
+    header_sha256
+    abi_fixture_path
+    abi_fixture_size
+    abi_fixture_sha256
+    licenses_path
+    licenses_size
+    licenses_sha256)
+set(_irfq_manifest_keys_v3
+    schema
+    source_commit
+    source_tree
+    source_merge_base
+    source_diff_sha256
+    specification_commit
+    specification_tree
+    specification_bundle_sha256
+    target
+    build_image
+    build_image_sha256
+    cc
+    cxx
+    cmake
+    ninja
+    objcopy
+    linker
+    ar
+    build_type
+    have_ssl
+    quickfix_shared_libs
+    quickfix_examples
+    quickfix_tests
+    irfq_infinite_embed_dictionaries
+    build_command
+    transport_dictionary_id
+    transport_dictionary_size
+    transport_dictionary_sha256
+    application_dictionary_id
+    application_dictionary_size
+    application_dictionary_sha256
+    dictionary_provenance_sha256
+    dictionary_license_inventory_sha256
+    perps_application_dictionary_id
+    perps_application_dictionary_size
+    perps_application_dictionary_sha256
+    perps_dictionary_provenance_sha256
+    perps_dictionary_license_inventory_sha256
     c_abi_exports
     c_abi_exports_sha256
     archive_path
@@ -122,6 +175,7 @@ function(_irfq_require_no_test_support_symbols archive)
       stopInfiniteFrameAdapterStockNonconformanceSmokeSha256ScrubObservations
       infiniteFrameAdapterStockNonconformanceSmokeSha256ScrubObservations
       verifyInfiniteFrameAdapterStockNonconformanceSmokeSha256ZeroizesStorage
+      verifyInfiniteFrameAdapterStockNonconformanceSmokeEmbeddedDigestCheck
       infiniteFrameAdapterStockNonconformanceSmokePendingPlanRetainsBusinessRejectRefId
       scrubInfiniteFrameAdapterStockNonconformanceSmokePendingBusinessRejectRefId
       resetInfiniteCompleteFrameBeginStringVisits
@@ -524,13 +578,15 @@ if(SELF_TEST)
   set(_irfq_self_fake_source_tree 2222222222222222222222222222222222222222)
   set(_irfq_self_fake_source_merge_base 3333333333333333333333333333333333333333)
   set(_irfq_self_fake_source_diff 4444444444444444444444444444444444444444444444444444444444444444)
-  set(_irfq_self_spec_commit 4d4fc4446d6d601523d0479066415e18786aee65)
-  set(_irfq_self_spec_tree 6b5ddb2b4d889bce3e284eb48455c8d7d4e5ca85)
-  set(_irfq_self_spec_bundle 0d766df83a731da7b82d4e18dca90317760a57ebbb1c6a486073a4a57fe55744)
+  set(_irfq_self_spec_commit a269379747732ea7934dbf8035663d29123cd243)
+  set(_irfq_self_spec_tree 341facb1588e7117f8fd3b77fbba7dbd63f7090c)
+  set(_irfq_self_spec_bundle 30ef7d27c38004488d409d9240d32c6e947b752cc6fa8eaa284902f27f70caad)
   set(_irfq_self_image irfq-task2e-cpp:2026-08-30)
   set(_irfq_self_image_hash 9207993c72610dc90340b5661139d89db9f57b9e61a8107b5f4d494fa20ba3c3)
   set(_irfq_self_build_command
       "cmake -S /src -B /build -G Ninja -DCMAKE_C_COMPILER=/usr/bin/gcc-13 -DCMAKE_CXX_COMPILER=/usr/bin/g++-13 -DCMAKE_BUILD_TYPE=Release -DHAVE_SSL=OFF -DQUICKFIX_SHARED_LIBS=OFF -DQUICKFIX_EXAMPLES=OFF -DQUICKFIX_TESTS=ON -DIRFQ_INFINITE_EMBED_DICTIONARIES=ON -DQUICKFIX_LIB_OUTPUT_DIR=/build/out && cmake --build /build --parallel 2 --target infinite_adapter_package")
+  set(_irfq_self_v3_build_command
+      "cmake -S /src -B /build -G Ninja -DCMAKE_C_COMPILER=/usr/bin/gcc-13 -DCMAKE_CXX_COMPILER=/usr/bin/g++-13 -DCMAKE_BUILD_TYPE=Release -DHAVE_SSL=OFF -DQUICKFIX_SHARED_LIBS=OFF -DQUICKFIX_EXAMPLES=OFF -DQUICKFIX_TESTS=ON -DIRFQ_INFINITE_EMBED_DICTIONARIES=ON -DIRFQ_INFINITE_EMBED_PERPS_DICTIONARY=ON -DQUICKFIX_LIB_OUTPUT_DIR=/build/out && cmake --build /build --parallel 2 --target infinite_adapter_package")
 
   set(_irfq_self_common
       "-DIRFQ_PACKAGE_SELF_TEST=ON"
@@ -578,6 +634,7 @@ if(SELF_TEST)
       "-DIRFQ_PACKAGE_QUICKFIX_EXAMPLES=OFF"
       "-DIRFQ_PACKAGE_QUICKFIX_TESTS=ON"
       "-DIRFQ_PACKAGE_EMBED_DICTIONARIES=ON"
+      "-DIRFQ_PACKAGE_EMBED_PERPS_DICTIONARY=OFF"
       "-DIRFQ_PACKAGE_HAVE_MYSQL=OFF"
       "-DIRFQ_PACKAGE_HAVE_POSTGRESQL=OFF"
       "-DIRFQ_PACKAGE_HAVE_ODBC=OFF"
@@ -624,6 +681,38 @@ if(SELF_TEST)
     ERROR_QUIET)
   if(_irfq_obsolete_spec_result EQUAL 0)
     message(FATAL_ERROR "packager accepted the obsolete specification authority")
+  endif()
+
+  set(_irfq_obsolete_spec_prev ${_irfq_self_common})
+  list(TRANSFORM _irfq_obsolete_spec_prev REPLACE
+       "^-DIRFQ_PACKAGE_SPECIFICATION_COMMIT=.*"
+       "-DIRFQ_PACKAGE_SPECIFICATION_COMMIT=4d4fc4446d6d601523d0479066415e18786aee65")
+  list(TRANSFORM _irfq_obsolete_spec_prev REPLACE
+       "^-DIRFQ_PACKAGE_SPECIFICATION_TREE=.*"
+       "-DIRFQ_PACKAGE_SPECIFICATION_TREE=6b5ddb2b4d889bce3e284eb48455c8d7d4e5ca85")
+  list(TRANSFORM _irfq_obsolete_spec_prev REPLACE
+       "^-DIRFQ_PACKAGE_SPECIFICATION_BUNDLE_SHA256=.*"
+       "-DIRFQ_PACKAGE_SPECIFICATION_BUNDLE_SHA256=0d766df83a731da7b82d4e18dca90317760a57ebbb1c6a486073a4a57fe55744")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" ${_irfq_obsolete_spec_prev} -P "${_irfq_package_script}"
+    RESULT_VARIABLE _irfq_obsolete_spec_prev_result
+    OUTPUT_QUIET
+    ERROR_QUIET)
+  if(_irfq_obsolete_spec_prev_result EQUAL 0)
+    message(FATAL_ERROR "packager accepted the superseded specification authority")
+  endif()
+
+  set(_irfq_v3_cmd_with_v2_flag ${_irfq_self_common})
+  list(TRANSFORM _irfq_v3_cmd_with_v2_flag REPLACE
+       "^-DIRFQ_PACKAGE_BUILD_COMMAND=.*"
+       "-DIRFQ_PACKAGE_BUILD_COMMAND=${_irfq_self_v3_build_command}")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" ${_irfq_v3_cmd_with_v2_flag} -P "${_irfq_package_script}"
+    RESULT_VARIABLE _irfq_v3_cmd_with_v2_flag_result
+    OUTPUT_QUIET
+    ERROR_QUIET)
+  if(_irfq_v3_cmd_with_v2_flag_result EQUAL 0)
+    message(FATAL_ERROR "packager accepted a v3 build command while perps embedding was OFF")
   endif()
 
   file(READ "${_irfq_output_dir}/manifest.sha256" _irfq_first_manifest)
@@ -1375,6 +1464,167 @@ if(SELF_TEST)
   file(WRITE "${IRFQ_SELF_CASE}/extra" "unexpected\n")
   _irfq_self_verify("${IRFQ_SELF_CASE}" FALSE extra-file)
 
+  _irfq_self_copy_case(v2-injected-perps-key)
+  file(READ "${IRFQ_SELF_CASE}/manifest.sha256" _manifest)
+  string(REPLACE
+         "dictionary_license_inventory_sha256=f76489fe025d794f38f394f34569d899235af925ad24444ebba555f09710de31\n"
+         "dictionary_license_inventory_sha256=f76489fe025d794f38f394f34569d899235af925ad24444ebba555f09710de31\nperps_application_dictionary_id=INFINITE-RFQ-PERPS-1.0.0-EP299\n"
+         _manifest "${_manifest}")
+  file(WRITE "${IRFQ_SELF_CASE}/manifest.sha256" "${_manifest}")
+  _irfq_self_verify("${IRFQ_SELF_CASE}" FALSE v2-injected-perps-key)
+
+  _irfq_self_copy_case(v2-substituted-perps-id)
+  file(READ "${IRFQ_SELF_CASE}/manifest.sha256" _manifest)
+  string(REPLACE
+         "application_dictionary_id=INFINITE-RFQ-1.0.0-EP299\n"
+         "application_dictionary_id=INFINITE-RFQ-PERPS-1.0.0-EP299\n"
+         _manifest "${_manifest}")
+  file(WRITE "${IRFQ_SELF_CASE}/manifest.sha256" "${_manifest}")
+  _irfq_self_verify("${IRFQ_SELF_CASE}" FALSE v2-substituted-perps-id)
+
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}"
+            "-DIRFQ_PACKAGE_DIR=${_irfq_output_dir}"
+            ${_irfq_self_verify_common}
+            "-DIRFQ_EXPECTED_EMBED_PERPS_DICTIONARY=ON"
+            "-DIRFQ_EXPECTED_BUILD_COMMAND=${_irfq_self_v3_build_command}"
+            -P "${CMAKE_CURRENT_LIST_FILE}"
+    RESULT_VARIABLE _irfq_v3_verifier_on_v2_result
+    OUTPUT_QUIET
+    ERROR_QUIET)
+  if(_irfq_v3_verifier_on_v2_result EQUAL 0)
+    message(FATAL_ERROR "v3 verifier unexpectedly accepted a v2 package")
+  endif()
+
+  set(_irfq_self_v3_common ${_irfq_self_common})
+  list(TRANSFORM _irfq_self_v3_common REPLACE
+       "^-DIRFQ_PACKAGE_EMBED_PERPS_DICTIONARY=.*"
+       "-DIRFQ_PACKAGE_EMBED_PERPS_DICTIONARY=ON")
+  list(TRANSFORM _irfq_self_v3_common REPLACE
+       "^-DIRFQ_PACKAGE_BUILD_COMMAND=.*"
+       "-DIRFQ_PACKAGE_BUILD_COMMAND=${_irfq_self_v3_build_command}")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" ${_irfq_self_v3_common} -P "${_irfq_package_script}"
+    RESULT_VARIABLE _irfq_v3_package_result
+    OUTPUT_VARIABLE _irfq_v3_package_output
+    ERROR_VARIABLE _irfq_v3_package_error)
+  if(NOT _irfq_v3_package_result EQUAL 0)
+    message(FATAL_ERROR "positive v3 package case failed:\n${_irfq_v3_package_output}${_irfq_v3_package_error}")
+  endif()
+
+  set(_irfq_self_v3_verify_common ${_irfq_self_verify_common})
+  list(TRANSFORM _irfq_self_v3_verify_common REPLACE
+       "^-DIRFQ_EXPECTED_BUILD_COMMAND=.*"
+       "-DIRFQ_EXPECTED_BUILD_COMMAND=${_irfq_self_v3_build_command}")
+  list(APPEND _irfq_self_v3_verify_common "-DIRFQ_EXPECTED_EMBED_PERPS_DICTIONARY=ON")
+
+  function(_irfq_self_verify_v3 directory expect_success label)
+    execute_process(
+      COMMAND "${CMAKE_COMMAND}"
+              "-DIRFQ_PACKAGE_DIR=${directory}"
+              ${_irfq_self_v3_verify_common}
+              -P "${CMAKE_CURRENT_LIST_FILE}"
+      RESULT_VARIABLE _result
+      OUTPUT_VARIABLE _output
+      ERROR_VARIABLE _error)
+    if(expect_success AND NOT _result EQUAL 0)
+      message(FATAL_ERROR "${label}: v3 verifier unexpectedly rejected the package:\n${_output}${_error}")
+    elseif(NOT expect_success AND _result EQUAL 0)
+      message(FATAL_ERROR "${label}: v3 verifier unexpectedly accepted the package")
+    endif()
+  endfunction()
+
+  _irfq_self_verify_v3("${_irfq_output_dir}" TRUE v3-positive)
+  _irfq_self_verify("${_irfq_output_dir}" FALSE v2-verifier-rejects-v3)
+
+  foreach(_perps_key IN ITEMS
+      perps_application_dictionary_id
+      perps_application_dictionary_size
+      perps_application_dictionary_sha256
+      perps_dictionary_provenance_sha256
+      perps_dictionary_license_inventory_sha256)
+    _irfq_self_copy_case("v3-missing-${_perps_key}")
+    file(READ "${IRFQ_SELF_CASE}/manifest.sha256" _manifest)
+    string(REGEX REPLACE "${_perps_key}=[^\n]*\n" "" _manifest "${_manifest}")
+    file(WRITE "${IRFQ_SELF_CASE}/manifest.sha256" "${_manifest}")
+    _irfq_self_verify_v3("${IRFQ_SELF_CASE}" FALSE "v3-missing-${_perps_key}")
+  endforeach()
+
+  _irfq_self_copy_case(v3-reordered-after-exports)
+  file(READ "${IRFQ_SELF_CASE}/manifest.sha256" _manifest)
+  string(REPLACE
+         "perps_application_dictionary_id=INFINITE-RFQ-PERPS-1.0.0-EP299\nperps_application_dictionary_size=59591\nperps_application_dictionary_sha256=fc9bcbbc56c807fb81c483d17b4113b7d8f82cb1d945dcc635b98ca5f54f9a8f\nperps_dictionary_provenance_sha256=f116fb38ebdc90429e8eeef7ed19fd2027dc79dace03e96d57eb16b96fe3ee41\nperps_dictionary_license_inventory_sha256=9cbd9985b1bbf5add8e32112d94ebf33fc92475a10283b931f571462e1878f56\nc_abi_exports=irfq_infinite_abort_v2,irfq_infinite_apply_committed_v2,irfq_infinite_destroy_v2,irfq_infinite_prepare_v2,irfq_infinite_resume_v2,irfq_infinite_scan_v2,irfq_infinite_session_create_v2\n"
+         "c_abi_exports=irfq_infinite_abort_v2,irfq_infinite_apply_committed_v2,irfq_infinite_destroy_v2,irfq_infinite_prepare_v2,irfq_infinite_resume_v2,irfq_infinite_scan_v2,irfq_infinite_session_create_v2\nperps_application_dictionary_id=INFINITE-RFQ-PERPS-1.0.0-EP299\nperps_application_dictionary_size=59591\nperps_application_dictionary_sha256=fc9bcbbc56c807fb81c483d17b4113b7d8f82cb1d945dcc635b98ca5f54f9a8f\nperps_dictionary_provenance_sha256=f116fb38ebdc90429e8eeef7ed19fd2027dc79dace03e96d57eb16b96fe3ee41\nperps_dictionary_license_inventory_sha256=9cbd9985b1bbf5add8e32112d94ebf33fc92475a10283b931f571462e1878f56\n"
+         _manifest "${_manifest}")
+  file(WRITE "${IRFQ_SELF_CASE}/manifest.sha256" "${_manifest}")
+  _irfq_self_verify_v3("${IRFQ_SELF_CASE}" FALSE v3-reordered-after-exports)
+
+  _irfq_self_copy_case(v3-swapped-perps-keys)
+  file(READ "${IRFQ_SELF_CASE}/manifest.sha256" _manifest)
+  string(REPLACE
+         "perps_application_dictionary_id=INFINITE-RFQ-PERPS-1.0.0-EP299\nperps_application_dictionary_size=59591\n"
+         "perps_application_dictionary_size=59591\nperps_application_dictionary_id=INFINITE-RFQ-PERPS-1.0.0-EP299\n"
+         _manifest "${_manifest}")
+  file(WRITE "${IRFQ_SELF_CASE}/manifest.sha256" "${_manifest}")
+  _irfq_self_verify_v3("${IRFQ_SELF_CASE}" FALSE v3-swapped-perps-keys)
+
+  _irfq_self_copy_case(v3-schema-downgraded)
+  file(READ "${IRFQ_SELF_CASE}/manifest.sha256" _manifest)
+  string(REPLACE "schema=irfq.infinite-fix-engine-artifact.v3\n" "schema=irfq.infinite-fix-engine-artifact.v2\n" _manifest "${_manifest}")
+  file(WRITE "${IRFQ_SELF_CASE}/manifest.sha256" "${_manifest}")
+  _irfq_self_verify_v3("${IRFQ_SELF_CASE}" FALSE v3-schema-downgraded)
+
+  _irfq_self_copy_case(v3-noncanonical-perps-size)
+  file(READ "${IRFQ_SELF_CASE}/manifest.sha256" _manifest)
+  string(REPLACE "perps_application_dictionary_size=59591\n" "perps_application_dictionary_size=059591\n" _manifest "${_manifest}")
+  file(WRITE "${IRFQ_SELF_CASE}/manifest.sha256" "${_manifest}")
+  _irfq_self_verify_v3("${IRFQ_SELF_CASE}" FALSE v3-noncanonical-perps-size)
+
+  _irfq_self_copy_case(v3-uppercase-perps-sha256)
+  file(READ "${IRFQ_SELF_CASE}/manifest.sha256" _manifest)
+  string(REPLACE
+         "perps_application_dictionary_sha256=fc9bcbbc56c807fb81c483d17b4113b7d8f82cb1d945dcc635b98ca5f54f9a8f\n"
+         "perps_application_dictionary_sha256=FC9BCBBC56C807FB81C483D17B4113B7D8F82CB1D945DCC635B98CA5F54F9A8F\n"
+         _manifest "${_manifest}")
+  file(WRITE "${IRFQ_SELF_CASE}/manifest.sha256" "${_manifest}")
+  _irfq_self_verify_v3("${IRFQ_SELF_CASE}" FALSE v3-uppercase-perps-sha256)
+
+  _irfq_self_copy_case(v3-prefixed-perps-provenance)
+  file(READ "${IRFQ_SELF_CASE}/manifest.sha256" _manifest)
+  string(REPLACE
+         "perps_dictionary_provenance_sha256=f116fb38ebdc90429e8eeef7ed19fd2027dc79dace03e96d57eb16b96fe3ee41\n"
+         "perps_dictionary_provenance_sha256=sha256:f116fb38ebdc90429e8eeef7ed19fd2027dc79dace03e96d57eb16b96fe3ee41\n"
+         _manifest "${_manifest}")
+  file(WRITE "${IRFQ_SELF_CASE}/manifest.sha256" "${_manifest}")
+  _irfq_self_verify_v3("${IRFQ_SELF_CASE}" FALSE v3-prefixed-perps-provenance)
+
+  _irfq_self_copy_case(v3-colliding-perps-sha256)
+  file(READ "${IRFQ_SELF_CASE}/manifest.sha256" _manifest)
+  string(REPLACE
+         "perps_application_dictionary_sha256=fc9bcbbc56c807fb81c483d17b4113b7d8f82cb1d945dcc635b98ca5f54f9a8f\n"
+         "perps_application_dictionary_sha256=ceec6ca98a3e389ad4e5efe52613838a1404cda16e81ed15bdd3e5804c0fc7fe\n"
+         _manifest "${_manifest}")
+  file(WRITE "${IRFQ_SELF_CASE}/manifest.sha256" "${_manifest}")
+  _irfq_self_verify_v3("${IRFQ_SELF_CASE}" FALSE v3-colliding-perps-sha256)
+
+  _irfq_self_copy_case(v3-wrong-perps-license-inventory)
+  file(READ "${IRFQ_SELF_CASE}/manifest.sha256" _manifest)
+  string(REPLACE
+         "perps_dictionary_license_inventory_sha256=9cbd9985b1bbf5add8e32112d94ebf33fc92475a10283b931f571462e1878f56\n"
+         "perps_dictionary_license_inventory_sha256=f76489fe025d794f38f394f34569d899235af925ad24444ebba555f09710de31\n"
+         _manifest "${_manifest}")
+  file(WRITE "${IRFQ_SELF_CASE}/manifest.sha256" "${_manifest}")
+  _irfq_self_verify_v3("${IRFQ_SELF_CASE}" FALSE v3-wrong-perps-license-inventory)
+
+  _irfq_self_copy_case(v3-wrong-build-command)
+  file(READ "${IRFQ_SELF_CASE}/manifest.sha256" _manifest)
+  string(REPLACE
+         "build_command=${_irfq_self_v3_build_command}\n"
+         "build_command=${_irfq_self_build_command}\n"
+         _manifest "${_manifest}")
+  file(WRITE "${IRFQ_SELF_CASE}/manifest.sha256" "${_manifest}")
+  _irfq_self_verify_v3("${IRFQ_SELF_CASE}" FALSE v3-wrong-build-command)
+
   execute_process(COMMAND "${_irfq_self_git}" -C "${_irfq_self_source_checkout}"
                           worktree remove "${_irfq_source_escape}" COMMAND_ERROR_IS_FATAL ANY)
   file(REMOVE "${_irfq_escape_link}")
@@ -1401,6 +1651,26 @@ foreach(_required IN ITEMS
     IRFQ_EXPECTED_BUILD_COMMAND)
   _irfq_require(${_required})
 endforeach()
+
+set(_irfq_expect_perps FALSE)
+if(DEFINED IRFQ_EXPECTED_EMBED_PERPS_DICTIONARY)
+  if(IRFQ_EXPECTED_EMBED_PERPS_DICTIONARY STREQUAL "ON")
+    set(_irfq_expect_perps TRUE)
+  elseif(NOT IRFQ_EXPECTED_EMBED_PERPS_DICTIONARY STREQUAL "OFF")
+    message(FATAL_ERROR "IRFQ_EXPECTED_EMBED_PERPS_DICTIONARY must be ON or OFF")
+  endif()
+endif()
+if(_irfq_expect_perps)
+  set(_irfq_manifest_keys ${_irfq_manifest_keys_v3})
+  set(_irfq_expected_schema "irfq.infinite-fix-engine-artifact.v3")
+  set(_irfq_canonical_build_command
+      "cmake -S /src -B /build -G Ninja -DCMAKE_C_COMPILER=/usr/bin/gcc-13 -DCMAKE_CXX_COMPILER=/usr/bin/g++-13 -DCMAKE_BUILD_TYPE=Release -DHAVE_SSL=OFF -DQUICKFIX_SHARED_LIBS=OFF -DQUICKFIX_EXAMPLES=OFF -DQUICKFIX_TESTS=ON -DIRFQ_INFINITE_EMBED_DICTIONARIES=ON -DIRFQ_INFINITE_EMBED_PERPS_DICTIONARY=ON -DQUICKFIX_LIB_OUTPUT_DIR=/build/out && cmake --build /build --parallel 2 --target infinite_adapter_package")
+else()
+  set(_irfq_manifest_keys ${_irfq_manifest_keys_v2})
+  set(_irfq_expected_schema "irfq.infinite-fix-engine-artifact.v2")
+  set(_irfq_canonical_build_command
+      "cmake -S /src -B /build -G Ninja -DCMAKE_C_COMPILER=/usr/bin/gcc-13 -DCMAKE_CXX_COMPILER=/usr/bin/g++-13 -DCMAKE_BUILD_TYPE=Release -DHAVE_SSL=OFF -DQUICKFIX_SHARED_LIBS=OFF -DQUICKFIX_EXAMPLES=OFF -DQUICKFIX_TESTS=ON -DIRFQ_INFINITE_EMBED_DICTIONARIES=ON -DQUICKFIX_LIB_OUTPUT_DIR=/build/out && cmake --build /build --parallel 2 --target infinite_adapter_package")
+endif()
 
 if(NOT IRFQ_EXPECTED_GIT STREQUAL "/usr/bin/git" OR NOT IRFQ_EXPECTED_SHA256SUM STREQUAL "/usr/bin/sha256sum")
   message(FATAL_ERROR "package verification requires the governed Git and SHA-256 tools")
@@ -1509,15 +1779,22 @@ foreach(_line IN LISTS _irfq_lines)
   math(EXPR _irfq_index "${_irfq_index} + 1")
 endforeach()
 
-_irfq_require_equal("${_irfq_value_schema}" "irfq.infinite-fix-engine-artifact.v2" schema)
+_irfq_require_equal("${_irfq_value_schema}" "${_irfq_expected_schema}" schema)
 foreach(_git_field IN ITEMS source_commit source_tree source_merge_base specification_commit specification_tree)
   _irfq_require_hex("${_irfq_value_${_git_field}}" 40 "${_git_field}")
 endforeach()
-foreach(_sha_field IN ITEMS
+set(_irfq_sha_fields
     source_diff_sha256 specification_bundle_sha256 build_image_sha256
     transport_dictionary_sha256 application_dictionary_sha256
     dictionary_provenance_sha256 dictionary_license_inventory_sha256
     c_abi_exports_sha256 archive_sha256 header_sha256 abi_fixture_sha256 licenses_sha256)
+if(_irfq_expect_perps)
+  list(APPEND _irfq_sha_fields
+       perps_application_dictionary_sha256
+       perps_dictionary_provenance_sha256
+       perps_dictionary_license_inventory_sha256)
+endif()
+foreach(_sha_field IN LISTS _irfq_sha_fields)
   _irfq_require_hex("${_irfq_value_${_sha_field}}" 64 "${_sha_field}")
 endforeach()
 
@@ -1525,9 +1802,9 @@ _irfq_require_equal("${_irfq_value_source_commit}" "${IRFQ_VERIFIED_SOURCE_COMMI
 _irfq_require_equal("${_irfq_value_source_tree}" "${IRFQ_VERIFIED_SOURCE_TREE}" source_tree)
 _irfq_require_equal("${_irfq_value_source_merge_base}" "${IRFQ_VERIFIED_SOURCE_MERGE_BASE}" source_merge_base)
 _irfq_require_equal("${_irfq_value_source_diff_sha256}" "${IRFQ_VERIFIED_SOURCE_DIFF_SHA256}" source_diff_sha256)
-_irfq_require_equal("${_irfq_value_specification_commit}" "4d4fc4446d6d601523d0479066415e18786aee65" specification_commit)
-_irfq_require_equal("${_irfq_value_specification_tree}" "6b5ddb2b4d889bce3e284eb48455c8d7d4e5ca85" specification_tree)
-_irfq_require_equal("${_irfq_value_specification_bundle_sha256}" "0d766df83a731da7b82d4e18dca90317760a57ebbb1c6a486073a4a57fe55744" specification_bundle_sha256)
+_irfq_require_equal("${_irfq_value_specification_commit}" "a269379747732ea7934dbf8035663d29123cd243" specification_commit)
+_irfq_require_equal("${_irfq_value_specification_tree}" "341facb1588e7117f8fd3b77fbba7dbd63f7090c" specification_tree)
+_irfq_require_equal("${_irfq_value_specification_bundle_sha256}" "30ef7d27c38004488d409d9240d32c6e947b752cc6fa8eaa284902f27f70caad" specification_bundle_sha256)
 _irfq_require_equal("${_irfq_value_target}" "x86_64-unknown-linux-gnu" target)
 _irfq_require_equal("${_irfq_value_build_image}" "irfq-task2e-cpp:2026-08-30" build_image)
 _irfq_require_equal("${_irfq_value_build_image_sha256}" "9207993c72610dc90340b5661139d89db9f57b9e61a8107b5f4d494fa20ba3c3" build_image_sha256)
@@ -1545,8 +1822,6 @@ _irfq_require_equal("${_irfq_value_quickfix_examples}" "OFF" quickfix_examples)
 _irfq_require_equal("${_irfq_value_quickfix_tests}" "ON" quickfix_tests)
 _irfq_require_equal("${_irfq_value_irfq_infinite_embed_dictionaries}" "ON" irfq_infinite_embed_dictionaries)
 _irfq_require_equal("${_irfq_value_build_command}" "${IRFQ_EXPECTED_BUILD_COMMAND}" build_command)
-set(_irfq_canonical_build_command
-    "cmake -S /src -B /build -G Ninja -DCMAKE_C_COMPILER=/usr/bin/gcc-13 -DCMAKE_CXX_COMPILER=/usr/bin/g++-13 -DCMAKE_BUILD_TYPE=Release -DHAVE_SSL=OFF -DQUICKFIX_SHARED_LIBS=OFF -DQUICKFIX_EXAMPLES=OFF -DQUICKFIX_TESTS=ON -DIRFQ_INFINITE_EMBED_DICTIONARIES=ON -DQUICKFIX_LIB_OUTPUT_DIR=/build/out && cmake --build /build --parallel 2 --target infinite_adapter_package")
 _irfq_require_equal("${_irfq_value_build_command}" "${_irfq_canonical_build_command}" build_command)
 string(LENGTH "${_irfq_value_build_command}" _irfq_build_command_length)
 if(_irfq_build_command_length GREATER 4096
@@ -1554,6 +1829,8 @@ if(_irfq_build_command_length GREATER 4096
   message(FATAL_ERROR "build_command must be at most 4096 bytes and contain no host-specific path")
 endif()
 
+_irfq_require_positive_decimal("${_irfq_value_transport_dictionary_size}" transport_dictionary_size)
+_irfq_require_positive_decimal("${_irfq_value_application_dictionary_size}" application_dictionary_size)
 _irfq_require_equal("${_irfq_value_transport_dictionary_id}" "INFINITE-FIXT11" transport_dictionary_id)
 _irfq_require_equal("${_irfq_value_transport_dictionary_size}" "9242" transport_dictionary_size)
 _irfq_require_equal("${_irfq_value_transport_dictionary_sha256}" "75ecae3957f5f5b0cc8613ac8976bb33dfe3e2edf012cdf36087b349ad5f85e5" transport_dictionary_sha256)
@@ -1562,6 +1839,34 @@ _irfq_require_equal("${_irfq_value_application_dictionary_size}" "80027" applica
 _irfq_require_equal("${_irfq_value_application_dictionary_sha256}" "ceec6ca98a3e389ad4e5efe52613838a1404cda16e81ed15bdd3e5804c0fc7fe" application_dictionary_sha256)
 _irfq_require_equal("${_irfq_value_dictionary_provenance_sha256}" "8037f35f5e13b57b1bffb9a23902e1ba3f975b97d2efe24b9f49e0dd8e4446cb" dictionary_provenance_sha256)
 _irfq_require_equal("${_irfq_value_dictionary_license_inventory_sha256}" "f76489fe025d794f38f394f34569d899235af925ad24444ebba555f09710de31" dictionary_license_inventory_sha256)
+if(_irfq_expect_perps)
+  if(_irfq_value_transport_dictionary_id STREQUAL _irfq_value_application_dictionary_id
+     OR _irfq_value_transport_dictionary_id STREQUAL _irfq_value_perps_application_dictionary_id
+     OR _irfq_value_application_dictionary_id STREQUAL _irfq_value_perps_application_dictionary_id)
+    message(FATAL_ERROR "dictionary IDs must be pairwise distinct")
+  endif()
+  if(_irfq_value_transport_dictionary_sha256 STREQUAL _irfq_value_application_dictionary_sha256
+     OR _irfq_value_transport_dictionary_sha256 STREQUAL _irfq_value_perps_application_dictionary_sha256
+     OR _irfq_value_application_dictionary_sha256 STREQUAL _irfq_value_perps_application_dictionary_sha256)
+    message(FATAL_ERROR "dictionary SHA-256 digests must be pairwise distinct")
+  endif()
+  if(_irfq_value_perps_dictionary_provenance_sha256 STREQUAL _irfq_value_dictionary_provenance_sha256)
+    message(FATAL_ERROR "perps_dictionary_provenance_sha256 must differ from dictionary_provenance_sha256")
+  endif()
+  if(_irfq_value_perps_dictionary_license_inventory_sha256 STREQUAL _irfq_value_dictionary_license_inventory_sha256)
+    message(FATAL_ERROR "perps_dictionary_license_inventory_sha256 must differ from dictionary_license_inventory_sha256")
+  endif()
+  string(LENGTH "${_irfq_value_perps_application_dictionary_id}" _irfq_perps_id_length)
+  if(_irfq_perps_id_length LESS 1 OR _irfq_perps_id_length GREATER 64)
+    message(FATAL_ERROR "perps_application_dictionary_id must be 1..64 printable ASCII bytes")
+  endif()
+  _irfq_require_positive_decimal("${_irfq_value_perps_application_dictionary_size}" perps_application_dictionary_size)
+  _irfq_require_equal("${_irfq_value_perps_application_dictionary_id}" "INFINITE-RFQ-PERPS-1.0.0-EP299" perps_application_dictionary_id)
+  _irfq_require_equal("${_irfq_value_perps_application_dictionary_size}" "59591" perps_application_dictionary_size)
+  _irfq_require_equal("${_irfq_value_perps_application_dictionary_sha256}" "fc9bcbbc56c807fb81c483d17b4113b7d8f82cb1d945dcc635b98ca5f54f9a8f" perps_application_dictionary_sha256)
+  _irfq_require_equal("${_irfq_value_perps_dictionary_provenance_sha256}" "f116fb38ebdc90429e8eeef7ed19fd2027dc79dace03e96d57eb16b96fe3ee41" perps_dictionary_provenance_sha256)
+  _irfq_require_equal("${_irfq_value_perps_dictionary_license_inventory_sha256}" "9cbd9985b1bbf5add8e32112d94ebf33fc92475a10283b931f571462e1878f56" perps_dictionary_license_inventory_sha256)
+endif()
 _irfq_require_equal("${_irfq_value_c_abi_exports}" "irfq_infinite_abort_v2,irfq_infinite_apply_committed_v2,irfq_infinite_destroy_v2,irfq_infinite_prepare_v2,irfq_infinite_resume_v2,irfq_infinite_scan_v2,irfq_infinite_session_create_v2" c_abi_exports)
 _irfq_require_equal("${_irfq_value_c_abi_exports_sha256}" "90a3b98861d07a4fcc219e098d75bbaf99ba644f8b996c7725bffd5b28e8286e" c_abi_exports_sha256)
 

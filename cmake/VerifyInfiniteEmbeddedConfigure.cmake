@@ -13,10 +13,19 @@ set(test_source "${IRFQ_INFINITE_SOURCE_DIR}")
 set(build_type Release)
 set(have_ssl OFF)
 set(shared OFF)
+set(embed_dictionaries ON)
+set(embed_perps OFF)
 set(expect_success OFF)
 set(drift_test OFF)
 if(IRFQ_INFINITE_TEST_CASE STREQUAL "SUPPORTED")
   set(expect_success ON)
+elseif(IRFQ_INFINITE_TEST_CASE STREQUAL "SUPPORTED_V3")
+  set(embed_perps ON)
+  set(expect_success ON)
+elseif(IRFQ_INFINITE_TEST_CASE STREQUAL "PERPS_WITHOUT_EMBED")
+  set(embed_dictionaries OFF)
+  set(embed_perps ON)
+  set(expected "IRFQ_INFINITE_EMBED_PERPS_DICTIONARY[ \t\r\n]+requires[ \t\r\n]+IRFQ_INFINITE_EMBED_DICTIONARIES=ON")
 elseif(IRFQ_INFINITE_TEST_CASE STREQUAL "DEBUG")
   set(build_type Debug)
   set(expected "requires CMAKE_BUILD_TYPE=Release")
@@ -73,6 +82,14 @@ elseif(IRFQ_INFINITE_TEST_CASE MATCHES "^DRIFT_")
       infinite-rfq-1.0.0/provenance.v1.json
       infinite-rfq-1.0.0/license-inventory.v1.json
       infinite-rfq-1.0.0/licenses/FIXTradingCommunity-orchestrations-Apache-2.0.txt)
+  set(drift_embed_perps OFF)
+  if(IRFQ_INFINITE_TEST_CASE MATCHES "^DRIFT_PERPS_")
+    set(drift_embed_perps ON)
+    list(APPEND governed_inputs
+         infinite-rfq-perps-1.0.0/INFINITE-RFQ-PERPS-1.0.0-EP299.xml
+         infinite-rfq-perps-1.0.0/provenance-perps-1.0.0.v1.json
+         infinite-rfq-perps-1.0.0/license-inventory-perps-1.0.0.v1.json)
+  endif()
   foreach(name IN LISTS governed_inputs)
     get_filename_component(parent "${name}" DIRECTORY)
     file(MAKE_DIRECTORY "${dictionary_dir}/${parent}")
@@ -88,6 +105,12 @@ elseif(IRFQ_INFINITE_TEST_CASE MATCHES "^DRIFT_")
     set(drift_name infinite-rfq-1.0.0/license-inventory.v1.json)
   elseif(IRFQ_INFINITE_TEST_CASE STREQUAL "DRIFT_LICENSE")
     set(drift_name infinite-rfq-1.0.0/licenses/FIXTradingCommunity-orchestrations-Apache-2.0.txt)
+  elseif(IRFQ_INFINITE_TEST_CASE STREQUAL "DRIFT_PERPS_APPLICATION")
+    set(drift_name infinite-rfq-perps-1.0.0/INFINITE-RFQ-PERPS-1.0.0-EP299.xml)
+  elseif(IRFQ_INFINITE_TEST_CASE STREQUAL "DRIFT_PERPS_PROVENANCE")
+    set(drift_name infinite-rfq-perps-1.0.0/provenance-perps-1.0.0.v1.json)
+  elseif(IRFQ_INFINITE_TEST_CASE STREQUAL "DRIFT_PERPS_LICENSE_INVENTORY")
+    set(drift_name infinite-rfq-perps-1.0.0/license-inventory-perps-1.0.0.v1.json)
   else()
     message(FATAL_ERROR "Unknown drift test case: ${IRFQ_INFINITE_TEST_CASE}")
   endif()
@@ -97,9 +120,10 @@ elseif(IRFQ_INFINITE_TEST_CASE MATCHES "^DRIFT_")
   set(configure
       "${CMAKE_COMMAND}"
       "-DIRFQ_INFINITE_DICTIONARY_DIR=${dictionary_dir}"
+      "-DIRFQ_INFINITE_EMBED_PERPS_DICTIONARY=${drift_embed_perps}"
       -P "${IRFQ_INFINITE_SOURCE_DIR}/cmake/VerifyInfiniteDictionaryPins.cmake")
   get_filename_component(drift_basename "${drift_name}" NAME)
-  set(expected "${drift_basename}[ \t\r\n]+SHA-256 mismatch")
+  set(expected "${drift_basename}[ \t\r\n]+SHA-256[ \t\r\n]+mismatch")
 else()
   message(FATAL_ERROR "Unknown test case: ${IRFQ_INFINITE_TEST_CASE}")
 endif()
@@ -118,7 +142,8 @@ if(NOT drift_test)
       -DQUICKFIX_EXAMPLES=OFF
       -DQUICKFIX_TESTS=OFF
       "-DHAVE_SSL=${have_ssl}"
-      -DIRFQ_INFINITE_EMBED_DICTIONARIES=ON)
+      "-DIRFQ_INFINITE_EMBED_DICTIONARIES=${embed_dictionaries}"
+      "-DIRFQ_INFINITE_EMBED_PERPS_DICTIONARY=${embed_perps}")
   if(DEFINED system_name)
     list(APPEND configure
          "-DCMAKE_SYSTEM_NAME=${system_name}"

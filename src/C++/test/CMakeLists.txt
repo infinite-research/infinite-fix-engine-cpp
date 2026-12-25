@@ -103,6 +103,9 @@ if (QUICKFIX_TESTS)
     IRFQ_INFINITE_TEST_SUPPORT=1)
   if(IRFQ_INFINITE_EMBED_DICTIONARIES)
     target_compile_definitions(ut PRIVATE IRFQ_INFINITE_EMBED_DICTIONARIES=1)
+    if(IRFQ_INFINITE_EMBED_PERPS_DICTIONARY)
+      target_compile_definitions(ut PRIVATE IRFQ_INFINITE_EMBED_PERPS_DICTIONARY=1)
+    endif()
   endif()
   
   target_include_directories(ut PRIVATE ${PROJECT_SOURCE_DIR}/src/C++)
@@ -135,6 +138,10 @@ if (QUICKFIX_TESTS)
       set(_irfq_consumer_header "${_irfq_consumer_root}/include/quickfix/InfiniteFrameAdapter.h")
       set(_irfq_consumer_object "${_irfq_consumer_root}/InfiniteFrameAdapterInstalledConsumer.o")
       set(_irfq_consumer_executable "${_irfq_consumer_root}/InfiniteFrameAdapterInstalledConsumer")
+      set(_irfq_consumer_defs)
+      if(IRFQ_INFINITE_EMBED_PERPS_DICTIONARY)
+        list(APPEND _irfq_consumer_defs -DIRFQ_INFINITE_EMBED_PERPS_DICTIONARY=1)
+      endif()
       add_custom_command(
         TARGET infinite_adapter_package POST_BUILD
         BYPRODUCTS
@@ -146,6 +153,7 @@ if (QUICKFIX_TESTS)
                 "${CMAKE_BINARY_DIR}/infinite-adapter-package/InfiniteFrameAdapter.h"
                 "${_irfq_consumer_header}"
         COMMAND "${CMAKE_C_COMPILER}" -std=c17 -Wall -Wextra -Werror -pedantic-errors
+                ${_irfq_consumer_defs}
                 "-I${_irfq_consumer_root}/include"
                 -c "${PROJECT_SOURCE_DIR}/src/C++/test/InfiniteFrameAdapterInstalledConsumer.c"
                 -o "${_irfq_consumer_object}"

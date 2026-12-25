@@ -104,11 +104,16 @@ if(IRFQ_INFINITE_EMBED_DICTIONARIES)
       list(APPEND _irfq_localize_args "--localize-symbol=_binary_${_irfq_symbol}_${_irfq_boundary}")
     endforeach()
   endforeach()
+  set(_irfq_embedded_table_flags)
+  if(IRFQ_INFINITE_EMBED_PERPS_DICTIONARY)
+    list(APPEND _irfq_embedded_table_flags -DIRFQ_INFINITE_EMBED_PERPS_DICTIONARY=1)
+  endif()
   add_custom_command(
     OUTPUT "${_irfq_embedded_bundle}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${_irfq_embedded_dir}"
     ${_irfq_embedded_commands}
     COMMAND "${CMAKE_C_COMPILER}"
+            ${_irfq_embedded_table_flags}
             -c
             "${PROJECT_SOURCE_DIR}/src/C++/InfiniteEmbeddedDictionaries.S"
             -o "${_irfq_embedded_table}"
@@ -186,6 +191,9 @@ target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
 target_compile_definitions(${PROJECT_NAME} PUBLIC $<BUILD_INTERFACE:QUICKFIX_CMAKE_BUILD=1>)
 if(IRFQ_INFINITE_EMBED_DICTIONARIES)
   target_compile_definitions(${PROJECT_NAME} PRIVATE IRFQ_INFINITE_EMBED_DICTIONARIES=1)
+  if(IRFQ_INFINITE_EMBED_PERPS_DICTIONARY)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE IRFQ_INFINITE_EMBED_PERPS_DICTIONARY=1)
+  endif()
 else()
   target_compile_definitions(
     ${PROJECT_NAME}
@@ -223,6 +231,8 @@ install(FILES ${PROJECT_SOURCE_DIR}/src/C++/InfiniteFrameAdapter.h DESTINATION i
 if(IRFQ_INFINITE_EMBED_DICTIONARIES AND QUICKFIX_TESTS)
   foreach(_irfq_case IN ITEMS
       SUPPORTED
+      SUPPORTED_V3
+      PERPS_WITHOUT_EMBED
       DEBUG
       SSL
       SHARED
@@ -235,10 +245,15 @@ if(IRFQ_INFINITE_EMBED_DICTIONARIES AND QUICKFIX_TESTS)
       DRIFT_APPLICATION
       DRIFT_PROVENANCE
       DRIFT_LICENSE_INVENTORY
-      DRIFT_LICENSE)
+      DRIFT_LICENSE
+      DRIFT_PERPS_APPLICATION
+      DRIFT_PERPS_PROVENANCE
+      DRIFT_PERPS_LICENSE_INVENTORY)
     string(TOLOWER "${_irfq_case}" _irfq_case_lower)
     if(_irfq_case STREQUAL "SUPPORTED")
       set(_irfq_test_name infinite_embedded_accepts_supported)
+    elseif(_irfq_case STREQUAL "SUPPORTED_V3")
+      set(_irfq_test_name infinite_embedded_accepts_supported_v3)
     else()
       set(_irfq_test_name "infinite_embedded_rejects_${_irfq_case_lower}")
     endif()
@@ -262,5 +277,6 @@ if(IRFQ_INFINITE_EMBED_DICTIONARIES AND QUICKFIX_TESTS)
             "-DIRFQ_INFINITE_ARCHIVE=$<TARGET_FILE:${PROJECT_NAME}>"
             "-DIRFQ_INFINITE_AR=${CMAKE_AR}"
             "-DIRFQ_INFINITE_READELF=${IRFQ_INFINITE_READELF}"
+            "-DIRFQ_INFINITE_EMBED_PERPS_DICTIONARY=${IRFQ_INFINITE_EMBED_PERPS_DICTIONARY}"
             -P "${PROJECT_SOURCE_DIR}/cmake/VerifyInfiniteEmbeddedSymbols.cmake")
 endif()

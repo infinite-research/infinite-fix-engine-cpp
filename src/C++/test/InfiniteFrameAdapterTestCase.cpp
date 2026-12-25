@@ -98,6 +98,13 @@ void resetInfiniteFrameAdapterStockNonconformanceSmokeSha256ScrubObservations() 
 void stopInfiniteFrameAdapterStockNonconformanceSmokeSha256ScrubObservations() noexcept;
 std::array<std::uint32_t, 4> infiniteFrameAdapterStockNonconformanceSmokeSha256ScrubObservations() noexcept;
 bool verifyInfiniteFrameAdapterStockNonconformanceSmokeSha256ZeroizesStorage() noexcept;
+#ifdef IRFQ_INFINITE_EMBED_DICTIONARIES
+bool verifyInfiniteFrameAdapterStockNonconformanceSmokeEmbeddedDigestCheck(
+    const std::uint8_t *config,
+    std::size_t configLength,
+    std::size_t tamperIndex,
+    std::size_t tamperOffset) noexcept;
+#endif
 bool infiniteFrameAdapterStockNonconformanceSmokePendingPlanRetainsBusinessRejectRefId() noexcept;
 void scrubInfiniteFrameAdapterStockNonconformanceSmokePendingBusinessRejectRefId(
     irfq_infinite_session_v2 *session) noexcept;
@@ -254,6 +261,16 @@ TestDictionaryTuple governedDictionaryTuple() {
        0x14, 0x04, 0xcd, 0xa1, 0x6e, 0x81, 0xed, 0x15, 0xbd, 0xd3, 0xe5, 0x80, 0x4c, 0x0f, 0xc7, 0xfe}};
 }
 
+TestDictionaryTuple governedPerpsDictionaryTuple() {
+  return {
+      "INFINITE-FIXT11",
+      {0x75, 0xec, 0xae, 0x39, 0x57, 0xf5, 0xf5, 0xb0, 0xcc, 0x86, 0x13, 0xac, 0x89, 0x76, 0xbb, 0x33,
+       0xdf, 0xe3, 0xe2, 0xed, 0xf0, 0x12, 0xcd, 0xf3, 0x60, 0x87, 0xb3, 0x49, 0xad, 0x5f, 0x85, 0xe5},
+      "INFINITE-RFQ-PERPS-1.0.0-EP299",
+      {0xfc, 0x9b, 0xcb, 0xbc, 0x56, 0xc8, 0x07, 0xfb, 0x81, 0xc4, 0x83, 0xd1, 0x7b, 0x41, 0x13, 0xb7,
+       0xd8, 0xf8, 0x2c, 0xb1, 0xd9, 0x45, 0xdc, 0xc6, 0x35, 0xb9, 0x8c, 0xa5, 0xf5, 0x4f, 0x9a, 0x8f}};
+}
+
 std::vector<std::uint8_t> otherwiseValidUnavailableProfile(
     std::uint32_t scheduleMode = 1,
     const std::array<std::uint32_t, 8> &schedule = {},
@@ -267,7 +284,8 @@ std::vector<std::uint8_t> otherwiseValidUnavailableProfile(
     const std::string &participantLocationId = "",
     const std::string &qualifier = "",
     const std::string &defaultCustomApplicationVersion = "INFINITE-RFQ-1.0.0",
-    const TestDictionaryTuple &dictionaries = {}) {
+    const TestDictionaryTuple &dictionaries = {},
+    const std::string &profileName = "INFINITE-RFQ-1.0.0") {
   std::vector<std::uint8_t> bytes{0x98, 0x32};
   cborUnsigned(bytes, 1);
   cborBytes(bytes, "FIXT.1.1");
@@ -306,7 +324,7 @@ std::vector<std::uint8_t> otherwiseValidUnavailableProfile(
   cborBoolean(bytes, true);
   cborBoolean(bytes, true);
   cborBoolean(bytes, false);
-  cborBytes(bytes, "INFINITE-RFQ-1.0.0");
+  cborBytes(bytes, profileName);
   cborUnsigned(bytes, 10);
   cborUnsigned(bytes, 299);
   cborBytes(bytes, defaultCustomApplicationVersion);
@@ -319,7 +337,8 @@ std::vector<std::uint8_t> otherwiseValidUnavailableProfile(
 
 std::vector<std::uint8_t> profileWithDictionaries(
     const TestDictionaryTuple &dictionaries,
-    const std::string &defaultCustomApplicationVersion = "INFINITE-RFQ-1.0.0") {
+    const std::string &defaultCustomApplicationVersion = "INFINITE-RFQ-1.0.0",
+    const std::string &profileName = "INFINITE-RFQ-1.0.0") {
   return otherwiseValidUnavailableProfile(
       1,
       {},
@@ -333,7 +352,8 @@ std::vector<std::uint8_t> profileWithDictionaries(
       "",
       "",
       defaultCustomApplicationVersion,
-      dictionaries);
+      dictionaries,
+      profileName);
 }
 
 void write32(std::uint8_t *bytes, std::uint32_t value) {
@@ -560,8 +580,10 @@ struct InboundCall {
 };
 
 #ifdef IRFQ_INFINITE_EMBED_DICTIONARIES
-irfq_infinite_session_v2 *governedProductionLoggedOnSession() {
-  const auto config = profileWithDictionaries(governedDictionaryTuple());
+irfq_infinite_session_v2 *governedProductionLoggedOnSessionForProfile(
+    const TestDictionaryTuple &dictionaries,
+    const std::string &profileName) {
+  const auto config = profileWithDictionaries(dictionaries, profileName, profileName);
   irfq_infinite_session_create_request_v2 create{};
   init(create);
   create.snapshot_codec_version = IRFQ_INFINITE_SNAPSHOT_CODEC_VERSION_V2;
@@ -578,7 +600,7 @@ irfq_infinite_session_v2 *governedProductionLoggedOnSession() {
   auto *session = created.session;
   InboundCall logon(
       session,
-      participantFrame('A', 1, "98=0\001108=30\0011137=10\0011407=299\0011408=INFINITE-RFQ-1.0.0\001"),
+      participantFrame('A', 1, "98=0\001108=30\0011137=10\0011407=299\0011408=" + profileName + "\001"),
       0x52);
   logon.request.expected_revision = 0;
   logon.request.next_original_value = 1;
@@ -593,6 +615,7 @@ irfq_infinite_session_v2 *governedProductionLoggedOnSession() {
   REQUIRE(prepareStatus == IRFQ_INFINITE_STATUS_READY_V2);
   const std::string output(reinterpret_cast<const char *>(result.output.data), result.output.length);
   REQUIRE(output.find("\00135=A\001") != std::string::npos);
+  REQUIRE(output.find("\0011408=" + profileName + "\001") != std::string::npos);
   REQUIRE(output.find("\00135=3\001") == std::string::npos);
   REQUIRE(output.find("\00135=5\001") == std::string::npos);
   REQUIRE(result.action_count == 2);
@@ -673,6 +696,16 @@ irfq_infinite_session_v2 *governedProductionLoggedOnSession() {
   REQUIRE(applied.cache_revision == 3);
   return session;
 }
+
+irfq_infinite_session_v2 *governedProductionLoggedOnSession() {
+  return governedProductionLoggedOnSessionForProfile(governedDictionaryTuple(), "INFINITE-RFQ-1.0.0");
+}
+
+#ifdef IRFQ_INFINITE_EMBED_PERPS_DICTIONARY
+irfq_infinite_session_v2 *governedProductionLoggedOnPerpsSession() {
+  return governedProductionLoggedOnSessionForProfile(governedPerpsDictionaryTuple(), "INFINITE-RFQ-PERPS-1.0.0");
+}
+#endif
 #endif
 
 struct ApplicationCall {
@@ -7102,6 +7135,316 @@ TEST_CASE(
   CHECK(response.session == nullptr);
   CHECK(response.cache_epoch == 0);
   CHECK(response.cache_revision == 0);
+}
+
+TEST_CASE(
+    "InfiniteFrameAdapterV2 dual-profile v3 Track A selection and runtime verification",
+    "[infinite][adapter][v2][profile][dictionaries][perps]") {
+  const auto create = [](const std::vector<std::uint8_t> &config, irfq_infinite_session_create_response_v2 &response) {
+    irfq_infinite_session_create_request_v2 request{};
+    init(request);
+    request.snapshot_codec_version = IRFQ_INFINITE_SNAPSHOT_CODEC_VERSION_V2;
+    request.canonical_session_create_config = {config.data(), config.size()};
+    request.session_epoch = 1;
+    request.creation_tai_ns = INT64_C(1700000000123456000);
+    request.creation_utc_ns = INT64_C(1700000000123456000);
+    init(response);
+    return irfq_infinite_session_create_v2(&request, &response);
+  };
+
+  const auto m1Tuple = governedDictionaryTuple();
+  const auto perpsTuple = governedPerpsDictionaryTuple();
+  const auto m1Profile = profileWithDictionaries(m1Tuple, "INFINITE-RFQ-1.0.0", "INFINITE-RFQ-1.0.0");
+  const auto perpsProfile = profileWithDictionaries(perpsTuple, "INFINITE-RFQ-PERPS-1.0.0", "INFINITE-RFQ-PERPS-1.0.0");
+  irfq_infinite_session_create_response_v2 response{};
+
+#ifdef IRFQ_INFINITE_EMBED_DICTIONARIES
+  CHECK(
+      FIX::verifyInfiniteFrameAdapterStockNonconformanceSmokeEmbeddedDigestCheck(
+          m1Profile.data(),
+          m1Profile.size(),
+          0,
+          0));
+  CHECK(
+      FIX::verifyInfiniteFrameAdapterStockNonconformanceSmokeEmbeddedDigestCheck(
+          m1Profile.data(),
+          m1Profile.size(),
+          1,
+          4096));
+#endif
+
+#ifdef IRFQ_INFINITE_EMBED_PERPS_DICTIONARY
+  REQUIRE(create(perpsProfile, response) == IRFQ_INFINITE_STATUS_OK_V2);
+  CHECK(response.header.status == IRFQ_INFINITE_STATUS_OK_V2);
+  REQUIRE(response.session != nullptr);
+  CHECK(response.cache_epoch == 1);
+  CHECK(response.cache_revision == 0);
+
+  std::array<std::uint8_t, 32> closePayload{};
+  closePayload.fill(0x56);
+  irfq_infinite_prepare_request_v2 close{};
+  init(close);
+  close.kind = IRFQ_INFINITE_PREPARE_RUST_SESSION_CONTROL_V2;
+  close.stage = IRFQ_INFINITE_STAGE_EVENT_V2;
+  close.event = IRFQ_INFINITE_EVENT_TRANSPORT_CLOSED_V2;
+  close.expected_epoch = response.cache_epoch;
+  close.expected_revision = response.cache_revision;
+  close.now_tai_ns = INT64_C(1700000000123456001);
+  close.now_utc_ns = INT64_C(1700000000123456001);
+  close.payload = {closePayload.data(), closePayload.size()};
+  REQUIRE(
+      FIX::computeInfiniteFrameAdapterStockNonconformanceSmokeIdentity(
+          response.session,
+          close,
+          close.event_identity_sha256));
+  PlanBuffers closeBuffers;
+  auto closed = closeBuffers.response();
+  REQUIRE(irfq_infinite_prepare_v2(response.session, &close, &closed) == IRFQ_INFINITE_STATUS_READY_V2);
+  REQUIRE(closed.native_state.length == IRFQ_INFINITE_NATIVE_STATE_BYTES_V2);
+  CHECK(irfq_infinite_destroy_v2(response.session) == IRFQ_INFINITE_STATUS_OK_V2);
+
+  irfq_infinite_session_create_request_v2 restore{};
+  init(restore);
+  restore.snapshot_codec_version = IRFQ_INFINITE_SNAPSHOT_CODEC_VERSION_V2;
+  restore.canonical_session_create_config = {perpsProfile.data(), perpsProfile.size()};
+  restore.session_epoch = closed.result_epoch;
+  restore.cache_revision = closed.result_revision;
+  restore.native_state = {closed.native_state.data, closed.native_state.length};
+  init(response);
+  REQUIRE(irfq_infinite_session_create_v2(&restore, &response) == IRFQ_INFINITE_STATUS_OK_V2);
+  REQUIRE(response.session != nullptr);
+  CHECK(response.cache_epoch == restore.session_epoch);
+  CHECK(response.cache_revision == restore.cache_revision);
+  CHECK(irfq_infinite_destroy_v2(response.session) == IRFQ_INFINITE_STATUS_OK_V2);
+
+  restore.canonical_session_create_config = {m1Profile.data(), m1Profile.size()};
+  init(response);
+  CHECK(irfq_infinite_session_create_v2(&restore, &response) == IRFQ_INFINITE_STATUS_INVALID_ARGUMENT_V2);
+  CHECK(response.session == nullptr);
+  CHECK(response.cache_epoch == 0);
+  CHECK(response.cache_revision == 0);
+
+  CHECK(
+      FIX::verifyInfiniteFrameAdapterStockNonconformanceSmokeEmbeddedDigestCheck(
+          perpsProfile.data(),
+          perpsProfile.size(),
+          0,
+          0));
+  CHECK(
+      FIX::verifyInfiniteFrameAdapterStockNonconformanceSmokeEmbeddedDigestCheck(
+          perpsProfile.data(),
+          perpsProfile.size(),
+          2,
+          0));
+  CHECK(
+      FIX::verifyInfiniteFrameAdapterStockNonconformanceSmokeEmbeddedDigestCheck(
+          perpsProfile.data(),
+          perpsProfile.size(),
+          2,
+          4096));
+
+  SECTION("Track A Logon accepts INFINITE-RFQ-PERPS-1.0.0 and rejects M1 1408") {
+    auto *perpsSession = governedProductionLoggedOnPerpsSession();
+    REQUIRE(perpsSession != nullptr);
+    CHECK(irfq_infinite_destroy_v2(perpsSession) == IRFQ_INFINITE_STATUS_OK_V2);
+
+    irfq_infinite_session_create_response_v2 created{};
+    REQUIRE(create(perpsProfile, created) == IRFQ_INFINITE_STATUS_OK_V2);
+    REQUIRE(created.session != nullptr);
+    InboundCall wrongLogon(
+        created.session,
+        participantFrame('A', 1, "98=0\001108=30\0011137=10\0011407=299\0011408=INFINITE-RFQ-1.0.0\001"),
+        0x57);
+    wrongLogon.request.expected_revision = 0;
+    wrongLogon.request.next_original_value = 1;
+    REQUIRE(
+        FIX::computeInfiniteFrameAdapterStockNonconformanceSmokeIdentity(
+            created.session,
+            wrongLogon.request,
+            wrongLogon.request.event_identity_sha256));
+    PlanBuffers wrongBuffers;
+    auto wrongResult = wrongBuffers.response();
+    REQUIRE(
+        irfq_infinite_prepare_v2(created.session, &wrongLogon.request, &wrongResult) == IRFQ_INFINITE_STATUS_READY_V2);
+    const std::string output(reinterpret_cast<const char *>(wrongResult.output.data), wrongResult.output.length);
+    CHECK(output.find("\00135=3\001") != std::string::npos);
+    CHECK(output.find("\001371=1408\001") != std::string::npos);
+    CHECK(output.find("\001373=18\001") != std::string::npos);
+    CHECK(output.find("\00135=5\001") != std::string::npos);
+    CHECK(irfq_infinite_destroy_v2(created.session) == IRFQ_INFINITE_STATUS_OK_V2);
+
+    irfq_infinite_session_create_response_v2 m1Created{};
+    REQUIRE(create(m1Profile, m1Created) == IRFQ_INFINITE_STATUS_OK_V2);
+    REQUIRE(m1Created.session != nullptr);
+    InboundCall perpsOnM1Logon(
+        m1Created.session,
+        participantFrame('A', 1, "98=0\001108=30\0011137=10\0011407=299\0011408=INFINITE-RFQ-PERPS-1.0.0\001"),
+        0x58);
+    perpsOnM1Logon.request.expected_revision = 0;
+    perpsOnM1Logon.request.next_original_value = 1;
+    REQUIRE(
+        FIX::computeInfiniteFrameAdapterStockNonconformanceSmokeIdentity(
+            m1Created.session,
+            perpsOnM1Logon.request,
+            perpsOnM1Logon.request.event_identity_sha256));
+    PlanBuffers m1WrongBuffers;
+    auto m1WrongResult = m1WrongBuffers.response();
+    REQUIRE(
+        irfq_infinite_prepare_v2(m1Created.session, &perpsOnM1Logon.request, &m1WrongResult)
+        == IRFQ_INFINITE_STATUS_READY_V2);
+    const std::string m1Output(reinterpret_cast<const char *>(m1WrongResult.output.data), m1WrongResult.output.length);
+    CHECK(m1Output.find("\00135=3\001") != std::string::npos);
+    CHECK(m1Output.find("\001371=1408\001") != std::string::npos);
+    CHECK(m1Output.find("\001373=18\001") != std::string::npos);
+    CHECK(irfq_infinite_destroy_v2(m1Created.session) == IRFQ_INFINITE_STATUS_OK_V2);
+  }
+
+  SECTION("Track A application dictionary admits UCLRQ/UCLR/UCLRR with 379 precedence and isolates M1 spot types") {
+    FIX::DataDictionary sessionDictionary(FIX::TestSettings::pathForSpec("infinite-rfq-1.0.0/INFINITE-FIXT11"));
+    FIX::DataDictionary perpsDictionary(
+        FIX::TestSettings::pathForSpec("infinite-rfq-perps-1.0.0/INFINITE-RFQ-PERPS-1.0.0-EP299"));
+    struct PerpsAppCase {
+      const char *msgType;
+      const char *body;
+      const char *expectedRef;
+    };
+    const std::array<PerpsAppCase, 3> perpsCases{{
+        {"UCLRQ", "20057=QUERY-1\00120050=CTRADE-1\001", "QUERY-1"},
+        {"UCLR",
+         "20050=CTRADE-1\00120051=1\00120052=NOVATED\00120053=CEVT-1\00120055=BIND-1\00120056=CONT-1\001"
+         "20062=10\00120063=1\00154=1\00131=65000\00132=10\00160=20231114-22:13:20.123456\001120=USD\001",
+         "CEVT-1"},
+        {"UCLRR",
+         "20057=QRESP-1\00120058=1\00120059=1\00120050=CTRADE-1\00120051=1\00120052=NOVATED\00120053=CEVT-1\001"
+         "20055=BIND-1\00120056=CONT-1\00120062=10\00120063=1\00154=1\00131=65000\00132=10\001"
+         "60=20231114-22:13:20.123456\001120=USD\001",
+         "QRESP-1"},
+    }};
+    for (const auto &variant : perpsCases) {
+      DYNAMIC_SECTION(variant.msgType) {
+        auto *session = governedProductionLoggedOnPerpsSession();
+        REQUIRE(session != nullptr);
+        InboundCall inbound(session, participantFrame(variant.msgType, 2, variant.body), 0x59, 3);
+        PlanBuffers pendingBuffers;
+        auto pending = pendingBuffers.response();
+        REQUIRE(
+            irfq_infinite_prepare_v2(session, &inbound.request, &pending)
+            == IRFQ_INFINITE_STATUS_NEED_APPLICATION_DECISION_V2);
+        REQUIRE(pending.msg_type_length == std::strlen(variant.msgType));
+        CHECK(std::equal(pending.msg_type, pending.msg_type + pending.msg_type_length, variant.msgType));
+
+        irfq_infinite_resume_request_v2 resume{};
+        init(resume);
+        resume.prepare_id = pending.prepare_id;
+        resume.step = pending.step;
+        resume.kind = IRFQ_INFINITE_RESUME_APPLICATION_DECISION_V2;
+        resume.subject_sequence = pending.subject_sequence;
+        std::copy_n(pending.subject_sha256, 32, resume.subject_sha256);
+        resume.decision = IRFQ_INFINITE_APPLICATION_DECISION_REJECT_V2;
+        resume.input_source = pending.input_source;
+        resume.input_item_index = pending.input_item_index;
+        resume.input_source_bytes = {inbound.payload.data(), inbound.payload.size()};
+        const std::string dispositionId = "GID.PERPS." + std::string(variant.msgType);
+        resume.gateway_inbound_disposition_id = slice(dispositionId);
+        PlanBuffers resultBuffers;
+        auto result = resultBuffers.response();
+        REQUIRE(irfq_infinite_resume_v2(session, &resume, &result) == IRFQ_INFINITE_STATUS_READY_V2);
+        const std::string output(reinterpret_cast<const char *>(result.output.data), result.output.length);
+        CHECK(output.find("\00135=j\001") != std::string::npos);
+        CHECK(output.find("\001372=" + std::string(variant.msgType) + "\001") != std::string::npos);
+        CHECK(output.find("\001379=" + std::string(variant.expectedRef) + "\001") != std::string::npos);
+        CHECK(output.find("\001380=3\001") != std::string::npos);
+        FIX::Message rendered(output, sessionDictionary, perpsDictionary, true);
+        CHECK_NOTHROW(FIX::DataDictionary::validate(rendered, &sessionDictionary, &perpsDictionary));
+        CHECK(irfq_infinite_destroy_v2(session) == IRFQ_INFINITE_STATUS_OK_V2);
+      }
+    }
+
+    auto *perpsSession = governedProductionLoggedOnPerpsSession();
+    REQUIRE(perpsSession != nullptr);
+    InboundCall m1OnlyOnPerps(
+        perpsSession,
+        participantFrame("CW", 2, "117=QUOTE-1\0011166=QUOTE-MSG-1\001131=REQUEST-1\0011865=0\001"),
+        0x5a,
+        3);
+    PlanBuffers perpsRejectBuffers;
+    auto perpsReject = perpsRejectBuffers.response();
+    REQUIRE(
+        irfq_infinite_prepare_v2(perpsSession, &m1OnlyOnPerps.request, &perpsReject) == IRFQ_INFINITE_STATUS_READY_V2);
+    const std::string perpsRejectOutput(
+        reinterpret_cast<const char *>(perpsReject.output.data),
+        perpsReject.output.length);
+    CHECK(perpsRejectOutput.find("\00135=3\001") != std::string::npos);
+    CHECK(perpsRejectOutput.find("\001372=CW\001") != std::string::npos);
+    CHECK(perpsRejectOutput.find("\001373=11\001") != std::string::npos);
+    CHECK(irfq_infinite_destroy_v2(perpsSession) == IRFQ_INFINITE_STATUS_OK_V2);
+
+    auto *m1Session = governedProductionLoggedOnSession();
+    REQUIRE(m1Session != nullptr);
+    InboundCall perpsOnlyOnM1(m1Session, participantFrame("UCLRQ", 2, "20057=QUERY-1\00120050=CTRADE-1\001"), 0x5b, 3);
+    PlanBuffers m1RejectBuffers;
+    auto m1Reject = m1RejectBuffers.response();
+    REQUIRE(irfq_infinite_prepare_v2(m1Session, &perpsOnlyOnM1.request, &m1Reject) == IRFQ_INFINITE_STATUS_READY_V2);
+    const std::string m1RejectOutput(reinterpret_cast<const char *>(m1Reject.output.data), m1Reject.output.length);
+    CHECK(m1RejectOutput.find("\00135=3\001") != std::string::npos);
+    CHECK(m1RejectOutput.find("\001372=UCLRQ\001") != std::string::npos);
+    CHECK(m1RejectOutput.find("\001373=11\001") != std::string::npos);
+    CHECK(irfq_infinite_destroy_v2(m1Session) == IRFQ_INFINITE_STATUS_OK_V2);
+  }
+#else
+  REQUIRE(create(perpsProfile, response) == IRFQ_INFINITE_STATUS_PROFILE_UNAVAILABLE_V2);
+  CHECK(response.header.status == IRFQ_INFINITE_STATUS_PROFILE_UNAVAILABLE_V2);
+  CHECK(response.session == nullptr);
+  CHECK(response.cache_epoch == 0);
+  CHECK(response.cache_revision == 0);
+#endif
+
+  struct RejectedProfileCase {
+    const char *name;
+    std::vector<std::uint8_t> config;
+  };
+  TestDictionaryTuple wrongPerpsTransport = perpsTuple;
+  wrongPerpsTransport.transportId += "-wrong";
+  TestDictionaryTuple wrongPerpsTransportSha = perpsTuple;
+  wrongPerpsTransportSha.transportSha256[0] ^= 1;
+  TestDictionaryTuple wrongPerpsAppId = perpsTuple;
+  wrongPerpsAppId.applicationId += "-wrong";
+  TestDictionaryTuple wrongPerpsAppSha = perpsTuple;
+  wrongPerpsAppSha.applicationSha256[0] ^= 1;
+  TestDictionaryTuple swappedPerps = perpsTuple;
+  std::swap(swappedPerps.transportId, swappedPerps.applicationId);
+  std::swap(swappedPerps.transportSha256, swappedPerps.applicationSha256);
+
+  const std::array<RejectedProfileCase, 10> rejectedCases{{
+      {"M1 1408 with Track A app dict",
+       profileWithDictionaries(perpsTuple, "INFINITE-RFQ-1.0.0", "INFINITE-RFQ-1.0.0")},
+      {"Track A 1408 with M1 app dict",
+       profileWithDictionaries(m1Tuple, "INFINITE-RFQ-PERPS-1.0.0", "INFINITE-RFQ-PERPS-1.0.0")},
+      {"M1 profile_name with Track A 1408 and app dict",
+       profileWithDictionaries(perpsTuple, "INFINITE-RFQ-PERPS-1.0.0", "INFINITE-RFQ-1.0.0")},
+      {"Track A profile_name with M1 1408 and app dict",
+       profileWithDictionaries(m1Tuple, "INFINITE-RFQ-1.0.0", "INFINITE-RFQ-PERPS-1.0.0")},
+      {"Track A wrong transport ID",
+       profileWithDictionaries(wrongPerpsTransport, "INFINITE-RFQ-PERPS-1.0.0", "INFINITE-RFQ-PERPS-1.0.0")},
+      {"Track A wrong transport SHA-256",
+       profileWithDictionaries(wrongPerpsTransportSha, "INFINITE-RFQ-PERPS-1.0.0", "INFINITE-RFQ-PERPS-1.0.0")},
+      {"Track A wrong application ID",
+       profileWithDictionaries(wrongPerpsAppId, "INFINITE-RFQ-PERPS-1.0.0", "INFINITE-RFQ-PERPS-1.0.0")},
+      {"Track A wrong application SHA-256",
+       profileWithDictionaries(wrongPerpsAppSha, "INFINITE-RFQ-PERPS-1.0.0", "INFINITE-RFQ-PERPS-1.0.0")},
+      {"Track A swapped transport/application tuple",
+       profileWithDictionaries(swappedPerps, "INFINITE-RFQ-PERPS-1.0.0", "INFINITE-RFQ-PERPS-1.0.0")},
+      {"Unknown profile name", profileWithDictionaries(perpsTuple, "INFINITE-RFQ-2.0.0", "INFINITE-RFQ-2.0.0")},
+  }};
+  for (const auto &variant : rejectedCases) {
+    DYNAMIC_SECTION(variant.name) {
+      CHECK(create(variant.config, response) == IRFQ_INFINITE_STATUS_PROFILE_UNAVAILABLE_V2);
+      CHECK(response.header.status == IRFQ_INFINITE_STATUS_PROFILE_UNAVAILABLE_V2);
+      CHECK(response.session == nullptr);
+      CHECK(response.cache_epoch == 0);
+      CHECK(response.cache_revision == 0);
+    }
+  }
 }
 
 TEST_CASE(

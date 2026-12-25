@@ -414,6 +414,15 @@ std::string businessRejectReference(const Message &message, const std::string &m
   if (msgType == "T") {
     return first({777});
   }
+  if (msgType == "UCLR") {
+    return first({20053, 20050, 11, 131, 693});
+  }
+  if (msgType == "UCLRQ") {
+    return first({20057, 20050, 11, 1166, 131});
+  }
+  if (msgType == "UCLRR") {
+    return first({20057, 20053, 20050, 131});
+  }
   return {};
 }
 
