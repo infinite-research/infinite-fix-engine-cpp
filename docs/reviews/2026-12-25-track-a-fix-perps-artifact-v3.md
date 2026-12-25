@@ -1,0 +1,85 @@
+Specification pin: `infinite-research/infinite-rfq` `a269379747732ea7934dbf8035663d29123cd243`, tree `341facb1588e7117f8fd3b77fbba7dbd63f7090c`, RFC 8785 canonical 25-document bundle `sha256:30ef7d27c38004488d409d9240d32c6e947b752cc6fa8eaa284902f27f70caad`.
+
+# Track A Dual-Profile FIX Engine Artifact (`v3`) Packaging and Runtime Selection
+
+- **Repository / Branch:** `infinite-research/infinite-fix-engine-cpp` | `feat/track-a-fix-perps-artifact-v3`
+- **Base (`origin/main`):** `a8401b025b9bc9b383bd307d58d83558b6fcfc6b`
+- **Code Commit (`HEAD^`):** `7e0dd9f1085504986efede282b6c8c17a26c04f2` (tree `f735b683c591bad4f378e4e709241fecf340d10d`); this review record is the sole subsequent commit.
+- **Risk Tier:** `R3` (packaging provenance, embedded dictionary integrity, runtime profile isolation, and C++ protocol validation).
+- **Invariant Classification:** `INV-1` through `INV-8` = `PRESERVE`; zero new normative `INV-*`/`FR-*`/`NFR-*`/`AD-*`/`AC-*`/`TST-*` semantics declared.
+
+## Controlling Specification Authority
+
+| Citation (`infinite-rfq@a2693797`) | Requirement |
+|---|---|
+| `06-system-context-and-gateway.md:364-405` | Canonical 50-field `canonical_session_create_config_bstr` bounds (`profile_name`, `default_cstm_appl_ver_id`, dictionary IDs 1..64 printable ASCII; null handle and zero epoch/revision on create failure) |
+| `06-system-context-and-gateway.md:2157` | Initial Track A inbound application allowlist (`AH`, `R`, `S`, `AJ`, `Z`, `UCLRQ`), exclusion of M1 spot-only settlement messages, and `UCLR`/`UCLRR` `INF-1002/BREJ(3)` with `BusinessRejectRefID(379)` precedence |
+| `06-system-context-and-gateway.md:2299-2440` | Closed 47-key `irfq.infinite-fix-engine-artifact.v2` preservation (default) and opt-in closed 52-key `irfq.infinite-fix-engine-artifact.v3` schema, pairwise distinctness invariants, 3-XML `.rodata` embedding, exact 5-tuple runtime selection with runtime SHA-256 verification before `FIX::DataDictionary` construction, and `OD-21` non-certification hold |
+| `07-fix-protocol.md:346,498` | Pinned `BusinessRejectRefID(379)` precedence (`UCLR:[20053,20050,11,131,693]`, `UCLRQ:[20057,20050,11,1166,131]`, `UCLRR:[20057,20053,20050,131]`) and candidate Track A dictionary artifacts |
+| `17-acceptance-and-evidence.md:1051,1068` | `M3-A-FIRST-V1` `v3` artifact join requirements and `OD-21` hold |
+| `19-fix-conformance.md:485-488` | Track A `UCLR`/`UCLRQ`/`UCLRR` wire structure and `OD-21` certification hold |
+
+## What Changed
+
+- **Vendored Track A candidate artifacts (`spec/infinite-rfq-perps-1.0.0/`):** Copied byte-exact from `infinite-rfq@a2693797`:
+  - `INFINITE-RFQ-PERPS-1.0.0-EP299.xml`: `59591` B, `sha256:fc9bcbbc56c807fb81c483d17b4113b7d8f82cb1d945dcc635b98ca5f54f9a8f`
+  - `provenance-perps-1.0.0.v1.json`: `2595` B, `sha256:f116fb38ebdc90429e8eeef7ed19fd2027dc79dace03e96d57eb16b96fe3ee41`
+  - `license-inventory-perps-1.0.0.v1.json`: `964` B, `sha256:9cbd9985b1bbf5add8e32112d94ebf33fc92475a10283b931f571462e1878f56`
+- **Opt-in `v3` CMake build and packaging (`CMakeLists.txt`, `cmake/VerifyInfiniteDictionaryPins.cmake`, `cmake/VerifyInfiniteEmbeddedSymbols.cmake`, `cmake/VerifyInfiniteEmbeddedConfigure.cmake`, `cmake/PackageInfiniteAdapter.cmake`, `cmake/VerifyInfiniteAdapterPackage.cmake`, `src/C++/CMakeLists.txt`, `src/C++/InfiniteEmbeddedDictionaries.S`):**
+  - Default mode (`IRFQ_INFINITE_EMBED_PERPS_DICTIONARY=OFF`) preserves the closed 47-key `irfq.infinite-fix-engine-artifact.v2` manifest, embeds only the 2 M1 XMLs (`6` localized `_binary_*` symbols; Track A symbol absent), and refuses Track A sessions fail-closed.
+  - Opt-in `v3` mode (`-DIRFQ_INFINITE_EMBED_PERPS_DICTIONARY=ON`, requiring `IRFQ_INFINITE_EMBED_DICTIONARIES=ON`) verifies all 8 governed inputs at configure time, embeds all 3 governed XMLs in `.rodata` (`9` localized `_binary_*` symbols, `0` global `_binary_*`, non-executable `.note.GNU-stack`, `GLOBAL HIDDEN irfq_infinite_embedded_dictionaries_v1`), emits the closed 52-key `irfq.infinite-fix-engine-artifact.v3` manifest inserting the 5 `perps_*` keys immediately after `dictionary_license_inventory_sha256` and before `c_abi_exports`, and enforces pairwise distinctness invariants, canonical `build_command`, unchanged 7 ASCII-sorted `c_abi_exports` (`c_abi_exports_sha256=90a3b98861d07a4fcc219e098d75bbaf99ba644f8b996c7725bffd5b28e8286e`), and specification authority `a2693797` / `341facb1` / `30ef7d27` (rejecting retired `23ecd154` and `4d4fc444`).
+  - Added `verifyInfiniteFrameAdapterStockNonconformanceSmokeEmbeddedDigestCheck` to `_irfq_require_no_test_support_symbols` in `cmake/VerifyInfiniteAdapterPackage.cmake` so production `libquickfix.a` is verified free of test-support symbols.
+- **Runtime dual-profile selection and Track A `379` precedence (`src/C++/InfiniteFrameAdapter.cpp`, `src/C++/InfiniteSessionClassification.cpp`):**
+  - `parseProfile` accepts 1..64 printable ASCII `profile_name` (`fields[42]`) per `06:400` and records `profile.profileName`.
+  - `selectEmbeddedProfile` and `loadVerifiedEmbeddedDictionaries` enforce exact matching on `(profile_name, default_cstm_appl_ver_id, transport_dictionary_id, transport_dictionary_sha256, application_dictionary_id, application_dictionary_sha256)` against strictly one embedded pair (M1 in `v2`/`v3`, Track A in `v3` only) and compute SHA-256 over both selected embedded XML buffers before constructing `FIX::DataDictionary`; any mismatch, mixed pair, unknown profile, or tamper fails closed with `IRFQ_INFINITE_STATUS_PROFILE_UNAVAILABLE_V2`, null handle, and zero epoch/revision.
+  - `businessRejectReference` adds the `07:346` Track A `BusinessRejectRefID(379)` precedence rules for `UCLR`, `UCLRQ`, and `UCLRR` (unreachable in M1 because M1's dictionary rejects those `MsgType`s as dictionary-invalid).
+- **Tests (`src/C++/test/CMakeLists.txt`, `src/C++/test/InfiniteFrameAdapterTestCase.cpp`, `src/C++/test/InfiniteFrameAdapterInstalledConsumer.c`, `cmake/VerifyInfiniteAdapterPackage.cmake`):**
+  - Added C++ unit tests for `v2` Track A refusal, `v3` dual-profile creation/restore, cross-profile restore refusal, 10 cross-profile/unknown/swapped 5-tuple rejections, runtime 1-byte XML tamper checks across transport (`0`), M1 app (`1`), and Track A app (`2`), Logon `1408` cross-profile isolation, `UCLRQ`/`UCLR`/`UCLRR` `379` precedence, and M1/Track A message-type isolation (`CW` rejected on Track A; `UCLRQ` rejected on M1).
+  - Extended the installed C17 consumer (`-std=c17 -Wall -Wextra -Werror -pedantic-errors`) to verify Track A refusal in `v2` and full M1 + Track A Logon lifecycles in `v3`.
+  - Extended `VerifyInfiniteAdapterPackage.cmake -DSELF_TEST=ON` with `v2` anti-perps checks, superseded `4d4fc444` spec rejection, full `v3` positive/negative mutations, and cross-mode `v2`/`v3` verifier refusal.
+
+### Protected Files Explicitly Unchanged (`0`-Byte Diff)
+
+- `src/C++/InfiniteFrameAdapter.h` (`17658` B, `sha256:1cbd77f09f8a983551ccb41cc5adc97408f1afd98a4c7a9bd39ea84bd0033abb`) — zero C ABI surface or layout change (`0x00020000`, 312-byte native state).
+- `test/fixtures/infinite-frame-adapter-abi.v2.tsv` (`13652` B, `sha256:77e3a70ab9c00b438be8c3e0b31cfd57664cc2d30c99a1d6e2ff7d24a515c87b`).
+- `spec/infinite-rfq-1.0.0/*` (all 5 M1 dictionary/provenance/license files untouched).
+- `tools/complete_sbom.py`, `AGENTS.md`, `.omp/RULES.md`, and `.github/workflows/*`.
+
+## Observed Validation (Code Commit `7e0dd9f1085504986efede282b6c8c17a26c04f2`)
+
+Container image verified: `irfq-task2e-cpp:2026-08-30` (`sha256:9207993c72610dc90340b5661139d89db9f57b9e61a8107b5f4d494fa20ba3c3`, Linux `amd64`, GCC/G++ `13.3.0`, CMake `3.28.3`, Ninja `1.11.1`, GNU binutils `2.42`).
+
+| Lane | Scope | Status | Observed Result |
+|---|---|---|---|
+| Lane A (`v2`, default `PERPS=OFF`) | Governed Docker build, `infinite_adapter_package`, `VerifyInfiniteEmbeddedSymbols` (6 localized symbols), `VerifyInfiniteAdapterPackage`, `ut`, `ctest`, `-DSELF_TEST=ON` | `PASS` | `manifest.sha256`: `47` lines / `2671` B (`565c2fb8...`); `libquickfix.a`: `8633866` B (`d7a3e272...`); `ut`: `15970` assertions in `154` test cases; `ctest`: `28/28` passed; `SELF_TEST=ON`: passed |
+| Lane B (`v3`, opt-in `PERPS=ON`) | Governed Docker build, `infinite_adapter_package`, `VerifyInfiniteEmbeddedSymbols` (9 localized symbols), `VerifyInfiniteAdapterPackage`, `ut`, `ctest` | `PASS` | `manifest.sha256`: `52` lines / `3124` B (`0129bb49...`); `libquickfix.a`: `8695138` B (`9194e115...`, bit-identical across two clean Docker builds); `ut`: `16540` assertions in `154` test cases; `ctest`: `28/28` passed |
+| Lane C (default non-embedded) | Host Release build (`-DIRFQ_INFINITE_EMBED_DICTIONARIES=OFF`, AppleClang `17.0.0`), `ut "[infinite][adapter][v2]"` | `PASS` | `15355` assertions in `153` test cases |
+| Host formatting & hygiene | `clang-format` `22.1.8 --dry-run --Werror`, `check_agent_docs.py`, `unittest discover tools/test_*.py`, `git diff --check`, `.env` metadata (`0/0`) | `PASS` | `0` formatting violations; `21/21` Python tool tests passed; `0` `.env`/bytecode files |
+| Documentation check | Pandoc 3 (`gfm` to `native` and `--sandbox` `gfm` to `html5 --fail-if-warnings`) on this record | `PASS` | `0` warnings; uniform Markdown tables |
+| Hosted CI (`build_test_cmake`, `build-security`, `format`, Windows MSVC) | GitHub Actions on PR head | `SKIPPED` | Strictly local branch; zero push/PR/merge |
+| Independent R3 reviews & owner approval | `>= 2` independent exact-HEAD AI reviews, `Codex`, external `irfq.staff-review.v2`, owner approval | `OUTSTANDING` / `UNAVAILABLE` | `Codex` and external `irfq.staff-review.v2` unavailable locally; independent reviews and owner merge approval required before merge |
+
+### Packaged Artifact Digests (Commit `7e0dd9f1085504986efede282b6c8c17a26c04f2`)
+
+- `source_merge_base`: `386ce46e917ae494ab6e90b1be90fd421cdbe3f9`
+- `source_diff_sha256`: `a349cf5ca4c68caa4c101731fb083bff483a27d569237e38b20461a6ce624994`
+- **`v2` (`IRFQ_INFINITE_EMBED_PERPS_DICTIONARY=OFF`):**
+  - `libquickfix.a`: `8633866` B, `sha256:d7a3e272de6cdc456161e507229d33a1a7806e223a767d711c02cf6a1c710e0e`
+  - `manifest.sha256`: `47` lines / `2671` B, `sha256:565c2fb8d2f6521823eba39e367116b3a8328802423dcc15e34ffdea0766cc5e`
+- **`v3` (`IRFQ_INFINITE_EMBED_PERPS_DICTIONARY=ON`):**
+  - `libquickfix.a`: `8695138` B, `sha256:9194e115be408a7b3297821d934bbb6e6e33d87378010078ec195d2b045583a2`
+  - `manifest.sha256`: `52` lines / `3124` B, `sha256:0129bb49c8efcbade8399d1efa5e8058144784763d1e12715163659da0674550`
+- **Shared unchanged files (`v2` and `v3`):**
+  - `InfiniteFrameAdapter.h`: `17658` B, `sha256:1cbd77f09f8a983551ccb41cc5adc97408f1afd98a4c7a9bd39ea84bd0033abb`
+  - `infinite-frame-adapter-abi.v2.tsv`: `13652` B, `sha256:77e3a70ab9c00b438be8c3e0b31cfd57664cc2d30c99a1d6e2ff7d24a515c87b`
+  - `LICENSES.txt`: `17400` B, `sha256:92b106d27821216eff953ae7a5938c51113cd2da4fdc7bc9a8857af0e191b48a`
+
+## Compatibility, Rollout, Rollback, and Forward Recovery
+
+- **Compatibility:** Default build and packaging behavior (`IRFQ_INFINITE_EMBED_PERPS_DICTIONARY=OFF`) remains `irfq.infinite-fix-engine-artifact.v2` with unchanged 7 C ABI exports, unchanged `InfiniteFrameAdapter.h`, and fail-closed Track A refusal. The only intentional authority bump in `VerifyInfiniteAdapterPackage.cmake` advances the pinned specification baseline from `4d4fc444` to merged `a2693797` (which is a strict descendant of `4d4fc444`).
+- **Rollout / Rollback / Forward Recovery:** Opt-in `v3` packaging is gated by `-DIRFQ_INFINITE_EMBED_PERPS_DICTIONARY=ON`. Downstream consumers remain pinned to their vendored `libquickfix.a` and `manifest.sha256` until explicitly re-pinned; rollback is reverting this branch or keeping `IRFQ_INFINITE_EMBED_PERPS_DICTIONARY=OFF`. No persisted on-disk schema, wire format, or native-state layout changes occur.
+
+## Claim Boundaries and Remaining Holds
+
+- Packaging or embedding Track A's candidate XML (`INFINITE-RFQ-PERPS-1.0.0-EP299.xml`) in a `v3` build **never certifies `INFINITE-RFQ-PERPS-1.0.0` or authorizes Track A production activation** while `19 §A.15` and `OD-21` remain open.
+- This branch is strictly local (`0` pushes, `0` PRs, `0` merges). Production release readiness additionally requires independent exact-HEAD R3 reviews, hosted CI verification, separate owner merge approval, downstream platform vendoring under its own governed review, and closure of `OD-21`.
