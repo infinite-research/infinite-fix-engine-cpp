@@ -528,7 +528,7 @@ if(SELF_TEST)
   set(_irfq_self_spec_tree 6b5ddb2b4d889bce3e284eb48455c8d7d4e5ca85)
   set(_irfq_self_spec_bundle 0d766df83a731da7b82d4e18dca90317760a57ebbb1c6a486073a4a57fe55744)
   set(_irfq_self_image irfq-task2e-cpp:2026-08-30)
-  set(_irfq_self_image_hash c333c04c1f5ca0496016b43996fbdeed30c3b1b91f5e1581a418bf68a518139c)
+  set(_irfq_self_image_hash 9207993c72610dc90340b5661139d89db9f57b9e61a8107b5f4d494fa20ba3c3)
   set(_irfq_self_build_command
       "cmake -S /src -B /build -G Ninja -DCMAKE_C_COMPILER=/usr/bin/gcc-13 -DCMAKE_CXX_COMPILER=/usr/bin/g++-13 -DCMAKE_BUILD_TYPE=Release -DHAVE_SSL=OFF -DQUICKFIX_SHARED_LIBS=OFF -DQUICKFIX_EXAMPLES=OFF -DQUICKFIX_TESTS=ON -DIRFQ_INFINITE_EMBED_DICTIONARIES=ON -DQUICKFIX_LIB_OUTPUT_DIR=/build/out && cmake --build /build --parallel 2 --target infinite_adapter_package")
 
@@ -1530,7 +1530,7 @@ _irfq_require_equal("${_irfq_value_specification_tree}" "6b5ddb2b4d889bce3e284eb
 _irfq_require_equal("${_irfq_value_specification_bundle_sha256}" "0d766df83a731da7b82d4e18dca90317760a57ebbb1c6a486073a4a57fe55744" specification_bundle_sha256)
 _irfq_require_equal("${_irfq_value_target}" "x86_64-unknown-linux-gnu" target)
 _irfq_require_equal("${_irfq_value_build_image}" "irfq-task2e-cpp:2026-08-30" build_image)
-_irfq_require_equal("${_irfq_value_build_image_sha256}" "c333c04c1f5ca0496016b43996fbdeed30c3b1b91f5e1581a418bf68a518139c" build_image_sha256)
+_irfq_require_equal("${_irfq_value_build_image_sha256}" "9207993c72610dc90340b5661139d89db9f57b9e61a8107b5f4d494fa20ba3c3" build_image_sha256)
 _irfq_require_equal("${_irfq_value_cc}" "gcc 13.3.0" cc)
 _irfq_require_equal("${_irfq_value_cxx}" "g++ 13.3.0" cxx)
 _irfq_require_equal("${_irfq_value_cmake}" "cmake 3.28.3" cmake)
