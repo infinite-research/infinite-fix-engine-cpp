@@ -178,6 +178,16 @@ sudo make install
         <td>ON</td>
       </tr>
       <tr>
+        <td><font color="#0000FF">-DIRFQ_INFINITE_EMBED_DICTIONARIES=ON</font></td>
+        <td>Embed governed Infinite RFQ FIX dictionaries in the static adapter archive</td>
+        <td>OFF</td>
+      </tr>
+      <tr>
+        <td><font color="#0000FF">-DIRFQ_INFINITE_EMBED_PERPS_DICTIONARY=ON</font></td>
+        <td>Embed Track A perpetuals candidate FIX dictionary alongside M1 (requires <code>IRFQ_INFINITE_EMBED_DICTIONARIES=ON</code>)</td>
+        <td>OFF</td>
+      </tr>
+      <tr>
         <td><font color="#0000FF">-DCMAKE_BUILD_TYPE=Release</font></td>
         <td>Build type (Debug, Release, RelWithDebInfo)</td>
         <td>-</td>
@@ -216,20 +226,52 @@ sudo make install
     production Infinite RFQ profile remains unavailable in this ordinary mode;
     stock dictionaries are not a production substitute.</p>
 
-    <p>A self-contained Linux amd64 archive can instead embed the exact custom
-    <code>INFINITE-FIXT11</code> and
-    <code>INFINITE-RFQ-1.0.0-EP299</code> dictionaries:</p>
+    <p>A self-contained Linux amd64 archive can instead embed the governed
+    Infinite RFQ dictionaries. In default <code>v2</code> mode
+    (<code>IRFQ_INFINITE_EMBED_PERPS_DICTIONARY=OFF</code>), the build embeds
+    the exact <code>INFINITE-FIXT11</code> and
+    <code>INFINITE-RFQ-1.0.0-EP299</code> M1 dictionaries and refuses Track A
+    <code>INFINITE-RFQ-PERPS-1.0.0</code> sessions fail-closed:</p>
     <pre class='fragment'>
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHAVE_SSL=OFF \
   -DQUICKFIX_SHARED_LIBS=OFF -DIRFQ_INFINITE_EMBED_DICTIONARIES=ON
 </pre>
-    <p>This opt-in profile requires the pinned Linux amd64 GCC/G++ 13.3.0 and
-    GNU <code>objcopy</code>/<code>ld</code> 2.42 route. Configuration verifies
-    both XML files and their provenance, license inventory, and source license
-    by exact size and SHA-256 before generating two read-only,
-    non-executable-stack resources with local boundary symbols. These governed
-    inputs remain source-distribution evidence and are not installed. The
-    resulting archive does not read dictionaries from a runtime path.</p>
+    <p>To produce a dual-profile <code>v3</code> build that additionally embeds
+    the Track A perpetuals candidate dictionary
+    (<code>INFINITE-RFQ-PERPS-1.0.0-EP299</code>), opt in explicitly with
+    <code>-DIRFQ_INFINITE_EMBED_PERPS_DICTIONARY=ON</code> (which requires
+    <code>-DIRFQ_INFINITE_EMBED_DICTIONARIES=ON</code>):</p>
+    <pre class='fragment'>
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHAVE_SSL=OFF \
+  -DQUICKFIX_SHARED_LIBS=OFF -DIRFQ_INFINITE_EMBED_DICTIONARIES=ON \
+  -DIRFQ_INFINITE_EMBED_PERPS_DICTIONARY=ON
+</pre>
+    <p>Both embedded modes require the pinned Linux amd64 GCC/G++ 13.3.0 and
+    GNU <code>objcopy</code>/<code>ld</code> 2.42 route. In default
+    <code>v2</code> mode, configuration verifies the 5 governed M1 inputs (both
+    XML files, provenance, license inventory, and source license) by exact size
+    and SHA-256 before generating two read-only, non-executable-stack resources
+    with local boundary symbols and emitting the closed 47-key
+    <code>irfq.infinite-fix-engine-artifact.v2</code> manifest. In opt-in
+    <code>v3</code> mode, configuration verifies all 8 governed inputs (the 5 M1
+    inputs plus the Track A perpetuals XML, provenance, and license inventory),
+    generates three read-only, non-executable-stack resources with local
+    boundary symbols, and emits the closed 52-key
+    <code>irfq.infinite-fix-engine-artifact.v3</code> manifest without expanding
+    the seven exported ABI v2 symbols. At runtime,
+    <code>irfq_infinite_session_create_v2</code> selects strictly one embedded
+    profile pair by exact 5-tuple
+    (<code>default_cstm_appl_ver_id</code>, transport dictionary ID/SHA-256,
+    application dictionary ID/SHA-256) and <code>profile_name</code> and
+    computes SHA-256 over both selected embedded XML buffers before constructing
+    <code>FIX::DataDictionary</code>, failing closed on any mismatch or
+    unavailable profile. These governed inputs remain source-distribution
+    evidence and are not installed. The resulting archive does not read
+    dictionaries from a runtime path. Packaging or embedding the Track A
+    perpetuals candidate dictionary does not certify
+    <code>INFINITE-RFQ-PERPS-1.0.0</code> or authorize production Track A
+    activation while <code>OD-21</code> and specification chapter 19
+    <code>&sect;A.15</code> remain open.</p>
 
     <p>The embedded build exposes an explicit
     <code>infinite_adapter_package</code> target. It derives the source commit,
@@ -264,8 +306,13 @@ cmake --build /build --parallel 2 --target infinite_adapter_package
     <code>infinite-frame-adapter-abi.v2.tsv</code>, <code>LICENSES.txt</code>,
     and <code>manifest.sha256</code>. The package preserves source artifact and
     license bytes, including the distinct QuickFIX, FIX dictionary,
-    double-conversion, pugixml, and scope_guard notices. It is validated before
-    publication and is not installed by <code>cmake --install</code>.</p>
+    double-conversion, pugixml, and scope_guard notices. Package verification
+    binds the manifest schema (<code>v2</code> vs <code>v3</code>) directly to
+    the packaged <code>libquickfix.a</code> archive's embedded dictionary
+    resources (localized boundary symbols, exact XML byte sizes, hidden table
+    size, non-executable stack note, and read-only <code>.rodata</code>
+    section), failing closed on any mismatch before publication. The package is
+    not installed by <code>cmake --install</code>.</p>
 
     <p>A C17 consumer must include the installed header, statically link
     <code>libquickfix.a</code> (using the C++ linker or its required C++ runtime

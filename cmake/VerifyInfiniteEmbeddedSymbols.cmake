@@ -22,9 +22,20 @@ if(NOT result EQUAL 0)
   message(FATAL_ERROR "readelf failed: ${stderr}")
 endif()
 
-set(embedded_object "${CMAKE_CURRENT_BINARY_DIR}/irfq-infinite-dictionaries.o")
+set(scratch_dir "${CMAKE_CURRENT_BINARY_DIR}")
+if(DEFINED IRFQ_INFINITE_SCRATCH_DIR)
+  if("${IRFQ_INFINITE_SCRATCH_DIR}" STREQUAL ""
+     OR NOT IS_ABSOLUTE "${IRFQ_INFINITE_SCRATCH_DIR}"
+     OR NOT IS_DIRECTORY "${IRFQ_INFINITE_SCRATCH_DIR}"
+     OR IS_SYMLINK "${IRFQ_INFINITE_SCRATCH_DIR}")
+    message(FATAL_ERROR "IRFQ_INFINITE_SCRATCH_DIR must be an existing absolute non-symlink directory")
+  endif()
+  set(scratch_dir "${IRFQ_INFINITE_SCRATCH_DIR}")
+endif()
+
+set(embedded_object "${scratch_dir}/irfq-infinite-dictionaries.o")
 file(REMOVE "${embedded_object}")
-if(EXISTS "${embedded_object}")
+if(EXISTS "${embedded_object}" OR IS_SYMLINK "${embedded_object}")
   message(FATAL_ERROR "Could not remove stale embedded dictionary scratch object")
 endif()
 execute_process(
@@ -82,14 +93,21 @@ set(expected_symbols
     _binary_irfq_infinite_rfq_1_0_0_ep299_xml_start
     _binary_irfq_infinite_rfq_1_0_0_ep299_xml_end
     _binary_irfq_infinite_rfq_1_0_0_ep299_xml_size)
+set(expected_size_pins
+    "_binary_irfq_infinite_fixt11_xml_size|000000000000241a"
+    "_binary_irfq_infinite_rfq_1_0_0_ep299_xml_size|000000000001389b")
 if(embed_perps STREQUAL "ON")
   set(expected_count 9)
+  set(expected_table_size 48)
   list(APPEND expected_symbols
        _binary_irfq_infinite_rfq_perps_1_0_0_ep299_xml_start
        _binary_irfq_infinite_rfq_perps_1_0_0_ep299_xml_end
        _binary_irfq_infinite_rfq_perps_1_0_0_ep299_xml_size)
+  list(APPEND expected_size_pins
+       "_binary_irfq_infinite_rfq_perps_1_0_0_ep299_xml_size|000000000000e8c7")
 else()
   set(expected_count 6)
+  set(expected_table_size 32)
   if(symbols MATCHES "_binary_irfq_infinite_rfq_perps_1_0_0_ep299_xml")
     message(FATAL_ERROR "Track A perpetuals dictionary resource is unexpectedly embedded in v2 mode")
   endif()
@@ -102,12 +120,31 @@ foreach(symbol IN LISTS expected_symbols)
     message(FATAL_ERROR "Embedded dictionary boundary is absent or not local: ${symbol}")
   endif()
 endforeach()
+foreach(pin IN LISTS expected_size_pins)
+  string(REPLACE "|" ";" pin_fields "${pin}")
+  list(GET pin_fields 0 size_symbol)
+  list(GET pin_fields 1 expected_hex)
+  if(NOT symbols MATCHES
+     "(^|\n)[ \t]*[0-9]+:[ \t]+${expected_hex}[ \t]+0[ \t]+NOTYPE[ \t]+LOCAL[ \t]+DEFAULT[ \t]+ABS[ \t]+${size_symbol}([ \t\n]|$)")
+    message(FATAL_ERROR "Embedded dictionary size symbol mismatch for ${size_symbol}: expected ABS ${expected_hex}")
+  endif()
+endforeach()
 if(symbols MATCHES "_binary_[^\n]*(FIX40|FIX41|FIX42|FIX43|FIX44|FIX50|FIX50SP1|FIX50SP2|FIXT11)_xml")
   message(FATAL_ERROR "Stock QuickFIX dictionary resource is embedded")
 endif()
-if(NOT symbols MATCHES "[^\n]*GLOBAL[ \t]+HIDDEN[^\n]*irfq_infinite_embedded_dictionaries_v1")
-  message(FATAL_ERROR "Embedded dictionary table is not hidden")
+string(
+  REGEX MATCHALL
+  "(^|\n)[ \t]*[0-9]+:[ \t]+[0-9a-fA-F]+[ \t]+[0-9]+[ \t]+OBJECT[ \t]+GLOBAL[ \t]+HIDDEN[ \t]+[0-9]+[ \t]+irfq_infinite_embedded_dictionaries_v1([ \t\n]|$)"
+  defined_tables
+  "${symbols}")
+list(LENGTH defined_tables defined_table_count)
+if(NOT defined_table_count EQUAL 1)
+  message(FATAL_ERROR "Expected exactly 1 hidden embedded dictionary table definition, found ${defined_table_count}")
 endif()
-if(EXISTS "${embedded_object}")
+if(NOT symbols MATCHES
+   "(^|\n)[ \t]*[0-9]+:[ \t]+[0-9a-fA-F]+[ \t]+${expected_table_size}[ \t]+OBJECT[ \t]+GLOBAL[ \t]+HIDDEN[ \t]+[0-9]+[ \t]+irfq_infinite_embedded_dictionaries_v1([ \t\n]|$)")
+  message(FATAL_ERROR "Embedded dictionary table must be OBJECT GLOBAL HIDDEN of exact size ${expected_table_size}")
+endif()
+if(EXISTS "${embedded_object}" OR IS_SYMLINK "${embedded_object}")
   message(FATAL_ERROR "Embedded dictionary scratch object persists after successful verification")
 endif()

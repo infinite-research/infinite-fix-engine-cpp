@@ -554,7 +554,6 @@ if(SELF_TEST)
   execute_process(COMMAND "${_irfq_self_git}" -C "${_irfq_self_source_checkout}" config diff.mnemonicPrefix true
                   COMMAND_ERROR_IS_FATAL ANY)
   file(WRITE "${_irfq_input_dir}/exports.c"
-       "__attribute__((visibility(\"hidden\"))) const unsigned char irfq_infinite_embedded_dictionaries_v1 = 0;\n"
        "void irfq_infinite_abort_v2(void) {}\n"
        "void irfq_infinite_apply_committed_v2(void) {}\n"
        "void irfq_infinite_destroy_v2(void) {}\n"
@@ -566,13 +565,70 @@ if(SELF_TEST)
     COMMAND "${_irfq_self_cc}" -c "${_irfq_input_dir}/exports.c" -o "${_irfq_input_dir}/exports.o"
     RESULT_VARIABLE _irfq_compile_result
     ERROR_VARIABLE _irfq_compile_error)
-  execute_process(
-    COMMAND "${_irfq_self_ar}" rcs "${_irfq_input_dir}/libquickfix.a" "${_irfq_input_dir}/exports.o"
-    RESULT_VARIABLE _irfq_ar_result
-    ERROR_VARIABLE _irfq_ar_error)
-  if(NOT _irfq_compile_result EQUAL 0 OR NOT _irfq_ar_result EQUAL 0)
-    message(FATAL_ERROR "could not create self-test archive: ${_irfq_compile_error}${_irfq_ar_error}")
+  if(NOT _irfq_compile_result EQUAL 0)
+    message(FATAL_ERROR "could not compile self-test exports: ${_irfq_compile_error}")
   endif()
+
+  function(_irfq_self_build_archive output_archive embed_perps work_dir)
+    file(REMOVE_RECURSE "${work_dir}")
+    file(MAKE_DIRECTORY "${work_dir}")
+    set(_resources
+        "infinite-rfq-1.0.0/INFINITE-FIXT11.xml|irfq_infinite_fixt11_xml"
+        "infinite-rfq-1.0.0/INFINITE-RFQ-1.0.0-EP299.xml|irfq_infinite_rfq_1_0_0_ep299_xml")
+    set(_table_flags)
+    if(embed_perps)
+      list(APPEND _resources
+           "infinite-rfq-perps-1.0.0/INFINITE-RFQ-PERPS-1.0.0-EP299.xml|irfq_infinite_rfq_perps_1_0_0_ep299_xml")
+      list(APPEND _table_flags -DIRFQ_INFINITE_EMBED_PERPS_DICTIONARY=1)
+    endif()
+    set(_objects)
+    set(_localize_args)
+    foreach(_res IN LISTS _resources)
+      string(REPLACE "|" ";" _fields "${_res}")
+      list(GET _fields 0 _rel_path)
+      list(GET _fields 1 _sym_name)
+      file(COPY_FILE "${CMAKE_CURRENT_LIST_DIR}/../spec/${_rel_path}" "${work_dir}/${_sym_name}")
+      execute_process(
+        COMMAND "${_irfq_self_objcopy}"
+                -I binary
+                -O elf64-x86-64
+                -B i386:x86-64
+                --rename-section .data=.rodata,alloc,load,readonly,data,contents
+                --add-section .note.GNU-stack=/dev/null
+                --set-section-flags .note.GNU-stack=noload,readonly
+                "${_sym_name}"
+                "${work_dir}/${_sym_name}.o"
+        WORKING_DIRECTORY "${work_dir}"
+        COMMAND_ERROR_IS_FATAL ANY)
+      list(APPEND _objects "${work_dir}/${_sym_name}.o")
+      foreach(_boundary IN ITEMS start end size)
+        list(APPEND _localize_args "--localize-symbol=_binary_${_sym_name}_${_boundary}")
+      endforeach()
+    endforeach()
+    execute_process(
+      COMMAND "${_irfq_self_cc}" ${_table_flags} -c
+              "${CMAKE_CURRENT_LIST_DIR}/../src/C++/InfiniteEmbeddedDictionaries.S"
+              -o "${work_dir}/table.o"
+      COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(
+      COMMAND "${_irfq_self_linker}" -r -o "${work_dir}/dictionaries.unlocalized.o"
+              "${work_dir}/table.o" ${_objects}
+      COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(
+      COMMAND "${_irfq_self_objcopy}" ${_localize_args}
+              "${work_dir}/dictionaries.unlocalized.o"
+              "${work_dir}/dictionaries.o"
+      COMMAND_ERROR_IS_FATAL ANY)
+    file(REMOVE "${output_archive}")
+    execute_process(
+      COMMAND "${_irfq_self_ar}" rcs "${output_archive}"
+              "${_irfq_input_dir}/exports.o"
+              "${work_dir}/dictionaries.o"
+      COMMAND_ERROR_IS_FATAL ANY)
+  endfunction()
+
+  _irfq_self_build_archive("${_irfq_input_dir}/libquickfix.a" FALSE "${_irfq_input_dir}/embedded-v2")
+  _irfq_self_build_archive("${_irfq_input_dir}/libquickfix-v3.a" TRUE "${_irfq_input_dir}/embedded-v3")
 
   set(_irfq_self_fake_source_commit 1111111111111111111111111111111111111111)
   set(_irfq_self_fake_source_tree 2222222222222222222222222222222222222222)
@@ -1496,7 +1552,50 @@ if(SELF_TEST)
     message(FATAL_ERROR "v3 verifier unexpectedly accepted a v2 package")
   endif()
 
+  set(_irfq_v2_pkg_with_v3_archive ${_irfq_self_common})
+  list(TRANSFORM _irfq_v2_pkg_with_v3_archive REPLACE
+       "^-DIRFQ_PACKAGE_ARCHIVE=.*"
+       "-DIRFQ_PACKAGE_ARCHIVE=${_irfq_input_dir}/libquickfix-v3.a")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" ${_irfq_v2_pkg_with_v3_archive} -P "${_irfq_package_script}"
+    RESULT_VARIABLE _irfq_v2_pkg_v3_archive_result
+    OUTPUT_QUIET
+    ERROR_QUIET)
+  if(_irfq_v2_pkg_v3_archive_result EQUAL 0)
+    message(FATAL_ERROR "v2 packager unexpectedly accepted a v3 embedded archive")
+  endif()
+
+  file(SIZE "${_irfq_input_dir}/libquickfix.a" _irfq_v2_archive_size)
+  file(SHA256 "${_irfq_input_dir}/libquickfix.a" _irfq_v2_archive_sha256)
+  file(SIZE "${_irfq_input_dir}/libquickfix-v3.a" _irfq_v3_archive_size)
+  file(SHA256 "${_irfq_input_dir}/libquickfix-v3.a" _irfq_v3_archive_sha256)
+
+  _irfq_self_copy_case(v2-verifier-rejects-v3-archive)
+  file(COPY_FILE "${_irfq_input_dir}/libquickfix-v3.a" "${IRFQ_SELF_CASE}/libquickfix.a")
+  file(READ "${IRFQ_SELF_CASE}/manifest.sha256" _manifest)
+  string(REGEX REPLACE "archive_size=[0-9]+\n" "archive_size=${_irfq_v3_archive_size}\n" _manifest "${_manifest}")
+  string(REGEX REPLACE "archive_sha256=[0-9a-f]+\n" "archive_sha256=${_irfq_v3_archive_sha256}\n" _manifest "${_manifest}")
+  file(WRITE "${IRFQ_SELF_CASE}/manifest.sha256" "${_manifest}")
+  set(_irfq_v2_verify_with_v3_archive ${_irfq_self_verify_common})
+  list(TRANSFORM _irfq_v2_verify_with_v3_archive REPLACE
+       "^-DIRFQ_EXPECTED_ARCHIVE=.*"
+       "-DIRFQ_EXPECTED_ARCHIVE=${_irfq_input_dir}/libquickfix-v3.a")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}"
+            "-DIRFQ_PACKAGE_DIR=${IRFQ_SELF_CASE}"
+            ${_irfq_v2_verify_with_v3_archive}
+            -P "${CMAKE_CURRENT_LIST_FILE}"
+    RESULT_VARIABLE _irfq_v2_verifier_v3_archive_result
+    OUTPUT_QUIET
+    ERROR_QUIET)
+  if(_irfq_v2_verifier_v3_archive_result EQUAL 0)
+    message(FATAL_ERROR "v2 verifier unexpectedly accepted a v3 embedded archive")
+  endif()
+
   set(_irfq_self_v3_common ${_irfq_self_common})
+  list(TRANSFORM _irfq_self_v3_common REPLACE
+       "^-DIRFQ_PACKAGE_ARCHIVE=.*"
+       "-DIRFQ_PACKAGE_ARCHIVE=${_irfq_input_dir}/libquickfix-v3.a")
   list(TRANSFORM _irfq_self_v3_common REPLACE
        "^-DIRFQ_PACKAGE_EMBED_PERPS_DICTIONARY=.*"
        "-DIRFQ_PACKAGE_EMBED_PERPS_DICTIONARY=ON")
@@ -1512,7 +1611,23 @@ if(SELF_TEST)
     message(FATAL_ERROR "positive v3 package case failed:\n${_irfq_v3_package_output}${_irfq_v3_package_error}")
   endif()
 
+  set(_irfq_v3_pkg_with_v2_archive ${_irfq_self_v3_common})
+  list(TRANSFORM _irfq_v3_pkg_with_v2_archive REPLACE
+       "^-DIRFQ_PACKAGE_ARCHIVE=.*"
+       "-DIRFQ_PACKAGE_ARCHIVE=${_irfq_input_dir}/libquickfix.a")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" ${_irfq_v3_pkg_with_v2_archive} -P "${_irfq_package_script}"
+    RESULT_VARIABLE _irfq_v3_pkg_v2_archive_result
+    OUTPUT_QUIET
+    ERROR_QUIET)
+  if(_irfq_v3_pkg_v2_archive_result EQUAL 0)
+    message(FATAL_ERROR "v3 packager unexpectedly accepted a v2 embedded archive")
+  endif()
+
   set(_irfq_self_v3_verify_common ${_irfq_self_verify_common})
+  list(TRANSFORM _irfq_self_v3_verify_common REPLACE
+       "^-DIRFQ_EXPECTED_ARCHIVE=.*"
+       "-DIRFQ_EXPECTED_ARCHIVE=${_irfq_input_dir}/libquickfix-v3.a")
   list(TRANSFORM _irfq_self_v3_verify_common REPLACE
        "^-DIRFQ_EXPECTED_BUILD_COMMAND=.*"
        "-DIRFQ_EXPECTED_BUILD_COMMAND=${_irfq_self_v3_build_command}")
@@ -1536,6 +1651,28 @@ if(SELF_TEST)
 
   _irfq_self_verify_v3("${_irfq_output_dir}" TRUE v3-positive)
   _irfq_self_verify("${_irfq_output_dir}" FALSE v2-verifier-rejects-v3)
+
+  _irfq_self_copy_case(v3-verifier-rejects-v2-archive)
+  file(COPY_FILE "${_irfq_input_dir}/libquickfix.a" "${IRFQ_SELF_CASE}/libquickfix.a")
+  file(READ "${IRFQ_SELF_CASE}/manifest.sha256" _manifest)
+  string(REGEX REPLACE "archive_size=[0-9]+\n" "archive_size=${_irfq_v2_archive_size}\n" _manifest "${_manifest}")
+  string(REGEX REPLACE "archive_sha256=[0-9a-f]+\n" "archive_sha256=${_irfq_v2_archive_sha256}\n" _manifest "${_manifest}")
+  file(WRITE "${IRFQ_SELF_CASE}/manifest.sha256" "${_manifest}")
+  set(_irfq_v3_verify_with_v2_archive ${_irfq_self_v3_verify_common})
+  list(TRANSFORM _irfq_v3_verify_with_v2_archive REPLACE
+       "^-DIRFQ_EXPECTED_ARCHIVE=.*"
+       "-DIRFQ_EXPECTED_ARCHIVE=${_irfq_input_dir}/libquickfix.a")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}"
+            "-DIRFQ_PACKAGE_DIR=${IRFQ_SELF_CASE}"
+            ${_irfq_v3_verify_with_v2_archive}
+            -P "${CMAKE_CURRENT_LIST_FILE}"
+    RESULT_VARIABLE _irfq_v3_verifier_v2_archive_result
+    OUTPUT_QUIET
+    ERROR_QUIET)
+  if(_irfq_v3_verifier_v2_archive_result EQUAL 0)
+    message(FATAL_ERROR "v3 verifier unexpectedly accepted a v2 embedded archive")
+  endif()
 
   foreach(_perps_key IN ITEMS
       perps_application_dictionary_id
@@ -1878,6 +2015,34 @@ _irfq_require_artifact(
   "${IRFQ_PACKAGE_DIR}/libquickfix.a" "${IRFQ_EXPECTED_ARCHIVE}"
   "${_irfq_value_archive_size}" "${_irfq_value_archive_sha256}" archive)
 _irfq_require_no_test_support_symbols("${IRFQ_PACKAGE_DIR}/libquickfix.a")
+set(_irfq_embedded_symbols_scratch "${_irfq_verify_binary_root}/.irfq-embedded-symbols-verifier")
+if(EXISTS "${_irfq_embedded_symbols_scratch}" OR IS_SYMLINK "${_irfq_embedded_symbols_scratch}")
+  message(FATAL_ERROR "embedded symbol verification scratch path must not pre-exist: ${_irfq_embedded_symbols_scratch}")
+endif()
+file(MAKE_DIRECTORY "${_irfq_embedded_symbols_scratch}")
+set(_irfq_embedded_perps_flag OFF)
+if(_irfq_expect_perps)
+  set(_irfq_embedded_perps_flag ON)
+endif()
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+          "-DIRFQ_INFINITE_ARCHIVE=${IRFQ_PACKAGE_DIR}/libquickfix.a"
+          "-DIRFQ_INFINITE_AR=/usr/bin/ar"
+          "-DIRFQ_INFINITE_READELF=/usr/bin/readelf"
+          "-DIRFQ_INFINITE_EMBED_PERPS_DICTIONARY=${_irfq_embedded_perps_flag}"
+          "-DIRFQ_INFINITE_SCRATCH_DIR=${_irfq_embedded_symbols_scratch}"
+          -P "${CMAKE_CURRENT_LIST_DIR}/VerifyInfiniteEmbeddedSymbols.cmake"
+  RESULT_VARIABLE _irfq_embedded_symbols_result
+  OUTPUT_VARIABLE _irfq_embedded_symbols_output
+  ERROR_VARIABLE _irfq_embedded_symbols_error)
+file(REMOVE_RECURSE "${_irfq_embedded_symbols_scratch}")
+if(EXISTS "${_irfq_embedded_symbols_scratch}" OR IS_SYMLINK "${_irfq_embedded_symbols_scratch}")
+  message(FATAL_ERROR "embedded symbol verification scratch directory persists: ${_irfq_embedded_symbols_scratch}")
+endif()
+if(NOT _irfq_embedded_symbols_result EQUAL 0)
+  message(FATAL_ERROR
+          "packaged archive embedded dictionary verification failed:\n${_irfq_embedded_symbols_output}${_irfq_embedded_symbols_error}")
+endif()
 _irfq_require_artifact(
   "${IRFQ_PACKAGE_DIR}/InfiniteFrameAdapter.h" "${IRFQ_EXPECTED_HEADER}"
   "${_irfq_value_header_size}" "${_irfq_value_header_sha256}" header)
